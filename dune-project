@@ -376,7 +376,7 @@
    (>= v0.13.0))
   core_bench
   (eio
-   (>= 0.12))
+   (>= 1.4))
   eio_main
   (http
    (= :version))
@@ -402,7 +402,7 @@
   (cohttp
    (= :version))
   (eio
-   (>= 0.12))
+   (>= 1.4))
   (eio_main :with-test)
   (mdx :with-test)
   (ipaddr (>= 5.6.0))
