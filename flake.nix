@@ -47,7 +47,7 @@
             pname = "cohttp";
             checkInputs = [ fmt alcotest ];
             propagatedBuildInputs = [
-              base64 stringext http re uri uri-sexp logs sexplib0 ppx_sexp_conv
+              base64 stringext http re ipaddr uri uri-sexp logs sexplib0 ppx_sexp_conv
             ];
           };
           cohttp-top = pkg {
@@ -85,7 +85,7 @@
           };
           cohttp-async = pkg {
             pname = "cohttp-async";
-            checkInputs = [ mirage-crypto ounit2 ];
+            checkInputs = [ mirage-crypto ounit2 digestif ];
             propagatedBuildInputs = [
               http cohttp async_kernel async_unix async base core core_unix
               conduit-async magic-mime logs fmt sexplib0 ppx_sexp_conv uri
@@ -94,7 +94,7 @@
           };
           cohttp-lwt-unix = pkg {
             pname = "cohttp-lwt-unix";
-            checkInputs = [ ounit2 ];
+            checkInputs = [ ounit2 pkgs.iana-etc ];
             propagatedBuildInputs = [
               http cohttp cohttp-lwt cmdliner lwt conduit-lwt
               conduit-lwt-unix fmt ppx_sexp_conv magic-mime logs
@@ -109,7 +109,7 @@
           cohttp-eio = pkg {
             pname = "cohttp-eio";
             checkInputs = [
-              alcotest eio mdx ppx_here
+              alcotest eio_main ca-certs mdx ppx_here
               tls-eio
               mirage-crypto-rng
             ];
