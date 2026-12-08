@@ -23,7 +23,7 @@ depends: [
   "alcotest" {with-test & >= "1.7.0"}
   "base-domains"
   "cohttp" {= version}
-  "eio" {>= "0.12"}
+  "eio" {>= "1.4"}
   "eio_main" {with-test}
   "mdx" {with-test}
   "ipaddr" {>= "5.6.0"}
