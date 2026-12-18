@@ -1,5 +1,9 @@
 ## dev
 
+- cohttp-server-lwt-unix: a chunked response now ends with the last chunk, which
+  was missing: a client could not find its end, and an empty chunk in a stream
+  ended the body. (@balat)
+
 - cohttp-lwt: a call of `Client` (`call`, `get`, `post`...) that fails, for
   instance because the server answers with a malformed response or the request
   body cannot be read, now only rejects its promise. It was also raised again
