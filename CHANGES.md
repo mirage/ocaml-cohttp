@@ -1,5 +1,12 @@
 ## dev
 
+- cohttp-lwt: when a connection fails, for instance because it cannot be
+  opened, the server resets it before answering, or a streamed request body
+  cannot be read on a connection of unknown persistence, its calls now fail
+  with the error, and the connection is closed and removed from its
+  `Connection_cache`. These calls used to never resolve, and the connection
+  was not closed. (#1163 @balat)
+
 - cohttp-lwt: a call of `Client` (`call`, `get`, `post`...) that fails, for
   instance because the server answers with a malformed response or the request
   body cannot be read, now only rejects its promise. It was also raised again
