@@ -68,11 +68,15 @@ module Make (Connection : S.Connection) (Sleep : S.Sleep) = struct
   let rec get_connection self endp =
     let finalise connection =
       let rec remove keep =
-        let current = Hashtbl.find self.cache endp in
-        Hashtbl.remove self.cache endp;
-        if current == connection then
-          List.iter (Hashtbl.add self.cache endp) keep
-        else remove (current :: keep)
+        match Hashtbl.find_opt self.cache endp with
+        | Some current ->
+            Hashtbl.remove self.cache endp;
+            if current == connection then
+              List.iter (Hashtbl.add self.cache endp) keep
+            else remove (current :: keep)
+        | None ->
+            (* [connection] is not in the cache if it failed while created. *)
+            List.iter (Hashtbl.add self.cache endp) keep
       in
       remove [];
       Lwt.return_unit
@@ -231,11 +235,16 @@ end = struct
   let rec get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri =
     let finalise connection =
       let rec remove keep =
-        let current = Hashtbl.find self.cache remote in
-        Hashtbl.remove self.cache remote;
-        if current.proxy == connection || current.remote == connection then
-          List.iter (Hashtbl.add self.cache remote) keep
-        else remove (current :: keep)
+        match Hashtbl.find_opt self.cache remote with
+        | Some current ->
+            Hashtbl.remove self.cache remote;
+            if current.proxy == connection || current.remote == connection then
+              List.iter (Hashtbl.add self.cache remote) keep
+            else remove (current :: keep)
+        | None ->
+            (* [connection] failed before its tunnel was added, or the tunnel
+               was removed. *)
+            List.iter (Hashtbl.add self.cache remote) keep
       in
       remove [];
       Lwt.return_unit
