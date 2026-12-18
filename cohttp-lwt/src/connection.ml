@@ -38,6 +38,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     meth : Cohttp.Code.meth;
     headers : Header.t;
     body : Body.t;
+    res : (Response.t * Body.t) Lwt.t;
     res_r : (Response.t * Body.t) Lwt.u;
   }
 
@@ -47,10 +48,11 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     mutable state : state;
     mutable persistent : persistent;
         (* keep alive + Chunked supported ? -> essentially HTTP 1.1 *)
-    in_flight : req_resr Queue.t (* writer handles and fails this queue *);
-    waiting : req_resr Queue.t (* reader handles and fails this queue *);
+    in_flight : req_resr Queue.t (* requests being written or written *);
+    waiting : req_resr Queue.t (* requests the writer has not taken yet *);
     condition : unit Lwt_condition.t (* watching queues *);
     finalise : t -> unit Lwt.t;
+    mutable finalised : bool;
   }
 
   let length connection =
@@ -59,7 +61,12 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
   let notify connection = Lwt_condition.wait connection.condition
 
   let queue_fail connection q e =
-    Queue.iter (fun { res_r; _ } -> Lwt.wakeup_later_exn res_r e) q;
+    (* A call stays in [in_flight] once its promise is resolved: when writing
+       its request failed, or while the body of its response is read. *)
+    Queue.iter
+      (fun { res; res_r; _ } ->
+        if Lwt.is_sleeping res then Lwt.wakeup_later_exn res_r e)
+      q;
     Queue.clear q;
     Lwt_condition.broadcast_exn connection.condition e
 
@@ -81,6 +88,21 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Closed | Failed _ -> ()
 
   let close = close_with Closed
+
+  (* [shut connection state e] closes [connection] with [state], finalises it
+     unless it already was, and fails its calls with [e]. *)
+  let shut connection state e =
+    close_with state connection;
+    Lwt.finalize
+      (fun () ->
+        if connection.finalised then Lwt.return_unit
+        else (
+          connection.finalised <- true;
+          connection.finalise connection))
+      (fun () ->
+        queue_fail connection connection.in_flight e;
+        queue_fail connection connection.waiting e;
+        Lwt.return_unit)
 
   let shutdown connection =
     match connection.state with
@@ -153,17 +175,16 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
               close_with Closed connection;
               Lwt.return_unit)
             else reader connection
-        | `Eof ->
-            close_with Closed connection;
-            connection.finalise connection >>= fun () ->
-            queue_fail connection connection.in_flight Retry;
-            Lwt.return_unit
+        | `Eof -> (
+            match connection.state with
+            | Failed e ->
+                (* Closed by [fail]: [e] is the cause of the end. *)
+                shut connection (Failed e) e
+            | Connecting _ | Full _ | Closing _ | Half _ | Closed ->
+                shut connection Closed Retry)
         | `Invalid reason ->
             let e = Failure ("Cohttp_lwt failed to read response: " ^ reason) in
-            close_with (Failed e) connection;
-            connection.finalise connection >>= fun () ->
-            queue_fail connection connection.in_flight e;
-            Lwt.return_unit)
+            shut connection (Failed e) e)
 
   let call connection ?headers ?(body = `Empty) ?(absolute_form = false) meth
       uri =
@@ -172,7 +193,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Connecting _ | Full _ ->
         let res, res_r = Lwt.wait () in
         Queue.push
-          { absolute_form; uri; meth; headers; body; res_r }
+          { absolute_form; uri; meth; headers; body; res; res_r }
           connection.waiting;
         Lwt_condition.broadcast connection.condition ();
         res
@@ -196,10 +217,13 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
       connection.state <- Half ic;
       *)
         Lwt.return_unit
-    | Full (ic, oc) | Closing (ic, oc) ->
-        let ({ absolute_form; uri; meth; headers; body; res_r } as work) =
+    | Full (_ic, oc) | Closing (_ic, oc) ->
+        let ({ absolute_form; uri; meth; headers; body; res; res_r } as work) =
           Queue.take connection.waiting
         in
+        (* In [in_flight] from now on, so that a failure of the writer fails
+           it too. *)
+        Queue.push work connection.in_flight;
 
         (* select encoding based on (1st) header or (2nd) body *)
         (match Header.get_transfer_encoding headers with
@@ -228,8 +252,6 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
 
         let req = Request.make ~encoding ~meth ~headers ~absolute_form uri in
 
-        Queue.push work connection.in_flight;
-
         Lwt.catch
           (fun () ->
             (* try *)
@@ -243,8 +265,10 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
           (try Net.close_out oc with _ -> ());
           connection.state <- Half ic;
           *)
-            connection.state <- Closing (ic, oc);
-            Lwt.wakeup_later_exn res_r e;
+            (* The reader may have closed the connection, and failed this
+               call, meanwhile. *)
+            shutdown connection;
+            if Lwt.is_sleeping res then Lwt.wakeup_later_exn res_r e;
             queue_fail connection connection.waiting Retry;
             Lwt.return_unit)
         >>= fun () ->
@@ -254,7 +278,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         Net.close_out oc;
         connection.state <- Half ic;
         *)
-          connection.state <- Closing (ic, oc);
+          shutdown connection;
           queue_fail connection connection.waiting Retry;
           Lwt.return_unit)
         else writer connection
@@ -266,6 +290,15 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         Lwt.return_unit
     | Half _ -> Lwt.return_unit
     | Connecting _ -> assert false
+
+  (* [fail connection e] handles a failure [e] of the setup, the reader or the
+     writer of [connection]. *)
+  let fail connection e =
+    Lwt.dont_wait
+      (fun () -> shut connection (Failed e) e)
+      (fun exn ->
+        Log.warn (fun m ->
+            m "Finalising a failed connection: %s" (Printexc.to_string exn)))
 
   let create ?(finalise = fun _ -> Lwt.return_unit) ?persistent
       ?(ctx = Lazy.force Net.default_ctx) endp =
@@ -286,9 +319,10 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         state = Connecting channels;
         condition = Lwt_condition.create ();
         persistent;
+        finalised = false;
       }
     in
-    let on_failure e = connection.state <- Failed e in
+    let on_failure = fail connection in
     Lwt.on_any channels
       (fun channels ->
         connection.state <- Full channels;
@@ -313,9 +347,10 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
             state = Connecting channels;
             condition = Lwt_condition.create ();
             persistent = `True;
+            finalised = false;
           }
         in
-        let on_failure e = connection.state <- Failed e in
+        let on_failure = fail connection in
         Lwt.on_any channels
           (fun channels ->
             connection.state <- Full channels;

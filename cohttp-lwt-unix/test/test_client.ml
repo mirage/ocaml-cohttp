@@ -204,12 +204,12 @@ let test_client_cached uri =
   Client.set_cache (Cache.call cache);
   test_client uri
 
+module No_cache = Cohttp_lwt.Connection_cache.Make_no_cache (Connection)
+
 (* A call that fails, here because its request body cannot be read, fails
  * through its promise only. It used to be raised again outside of any
  * promise, which stopped the program (#1153). *)
 let test_no_cache_failure uri =
-  let module No_cache = Cohttp_lwt.Connection_cache.Make_no_cache (Connection)
-  in
   let handler = No_cache.call (No_cache.create ()) in
   let body = `Stream (Lwt_stream.from (fun () -> Lwt.fail Exit)) in
   Lwt.try_bind
@@ -221,9 +221,110 @@ let test_no_cache_failure uri =
   (* Let the other callbacks of the failed call run. *)
   Lwt.pause ()
 
+(* [reset_server ()] is a socket bound to a port chosen by the system, and the
+ * URI of that port. Connections to it are refused until [serve_resets]. *)
+let reset_server () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >|= fun () ->
+  let { Unix.ni_service; _ } =
+    Unix.getnameinfo (Lwt_unix.getsockname socket) [ Unix.NI_NUMERICSERV ]
+  in
+  (socket, Uri.of_string ("http://127.0.0.1:" ^ ni_service ^ "/"))
+
+(* [serve_resets socket f] runs [f] while [socket] accepts connections, and
+ * resets each once it has read a request, before any response. *)
+let serve_resets socket f =
+  Lwt_unix.listen socket 8;
+  let rec serve () =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    Lwt_unix.setsockopt_optint fd Unix.SO_LINGER (Some 0);
+    Lwt_unix.close fd >>= serve
+  in
+  let server = serve () in
+  Lwt.finalize f (fun () ->
+      Lwt.cancel server;
+      Lwt_unix.close socket)
+
+(* [expect_failure call] checks that [call ()] fails, and not with [Retry],
+ * instead of succeeding or never resolving. *)
+let expect_failure call =
+  Lwt.pick
+    [
+      Lwt.try_bind call
+        (fun (_, body) ->
+          Body.drain_body body >|= fun () -> Some "the call succeeded")
+        (function
+          | Connection.Retry -> Lwt.return_some "the call failed with Retry"
+          | _ -> Lwt.return_none);
+      (Lwt_unix.sleep 1. >|= fun () -> Some "the call is still pending");
+    ]
+  >|= Option.iter assert_failure
+
+(* A call fails when its connection is reset before the response. It used to
+ * never resolve. *)
+let test_no_cache_reset () =
+  let handler = No_cache.call (No_cache.create ()) in
+  reset_server () >>= fun (socket, uri) ->
+  serve_resets socket (fun () -> expect_failure (fun () -> handler `GET uri))
+
+(* With a cache, a call fails when no server listens. The cache then forgets
+ * the failed connection: the next call reaches the server, and fails when it
+ * resets the connection. Both calls used to never resolve. *)
+let test_cache_connection_failure () =
+  let handler = Cache.call (Cache.create ()) in
+  reset_server () >>= fun (socket, uri) ->
+  expect_failure (fun () -> handler `GET uri) >>= fun () ->
+  serve_resets socket (fun () -> expect_failure (fun () -> handler `GET uri))
+
+(* With a cache, a call whose request body cannot be read fails, then the
+ * server resets its connection, where the failed call remains. The next call
+ * fails too. *)
+let test_cache_failure_then_reset () =
+  let handler = Cache.call (Cache.create ()) in
+  let body = `Stream (Lwt_stream.from (fun () -> Lwt.fail Exit)) in
+  reset_server () >>= fun (socket, uri) ->
+  serve_resets socket (fun () ->
+      Lwt.try_bind
+        (fun () -> handler ~body `PUT uri)
+        (fun (_, body) ->
+          Body.drain_body body >|= fun () -> assert_failure "the call succeeded")
+        (function Exit -> Lwt.return_unit | e -> Lwt.reraise e)
+      >>= fun () ->
+      (* The headers of the failed call reach the server, which serves one
+       * connection at a time: it resets the connection of this call after
+       * that of the failed one. *)
+      expect_failure (fun () -> handler `GET uri))
+
+(* On a connection of unknown persistence, a streamed request body is read
+ * before the request is written. A call whose body cannot be read fails, and
+ * its connection is finalised once. The call used to never resolve. *)
+let test_unknown_persistence_body_failure uri =
+  let finalised = ref 0 in
+  let finalise _ =
+    incr finalised;
+    Lwt.return_unit
+  in
+  Connection.Net.resolve ~ctx:(Lazy.force Connection.Net.default_ctx) uri
+  >>= Connection.connect ~finalise
+  >>= fun connection ->
+  let body = `Stream (Lwt_stream.from (fun () -> Lwt.fail Exit)) in
+  expect_failure (fun () ->
+      Connection.call connection ~body `PUT (Uri.with_path uri "failure"))
+  >>= fun () ->
+  (* Let the reader see the end of the closed connection. *)
+  Lwt_unix.sleep 0.1 >|= fun () ->
+  assert_equal ~printer:string_of_int 1 !finalised
+
 let tests uri =
   [
     ("failure without cache", fun () -> test_no_cache_failure uri);
+    ("reset without cache", test_no_cache_reset);
+    ("connection failure with cache", test_cache_connection_failure);
+    ("failure then reset with cache", test_cache_failure_then_reset);
+    ( "body failure with unknown persistence",
+      fun () -> test_unknown_persistence_body_failure uri );
     ("high-level interface", fun () -> test_persistent uri);
     ("persistent connection", fun () -> test_persistent uri);
     ("non-persistent connection", fun () -> test_non_persistent uri);
