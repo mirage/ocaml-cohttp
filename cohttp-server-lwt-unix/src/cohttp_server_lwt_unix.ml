@@ -46,10 +46,16 @@ module Body = struct
   let stream ?(encoding = Encoding.Chunked) f : t = (encoding, `Stream f)
   let chunk_size = 4096
 
+  (* An empty chunk would end the body. *)
   let write_chunk oc (sub : Substring.t) =
-    let* () = Lwt_io.write oc (Printf.sprintf "%x\r\n" sub.len) in
-    let* () = Lwt_io.write_from_string_exactly oc sub.base sub.pos sub.len in
-    Lwt_io.write oc "\r\n"
+    if sub.len = 0 then Lwt.return_unit
+    else
+      let* () = Lwt_io.write oc (Printf.sprintf "%x\r\n" sub.len) in
+      let* () = Lwt_io.write_from_string_exactly oc sub.base sub.pos sub.len in
+      Lwt_io.write oc "\r\n"
+
+  (* The last chunk, without trailer fields (RFC 9112, section 7.1). *)
+  let write_last_chunk oc = Lwt_io.write oc "0\r\n\r\n"
 
   let next_chunk base ~pos =
     let len = String.length base in
@@ -58,7 +64,7 @@ module Body = struct
 
   let rec write_string_as_chunks oc s ~pos =
     match next_chunk s ~pos with
-    | None -> Lwt_io.write oc "\r\n"
+    | None -> write_last_chunk oc
     | Some chunk ->
         let* () = write_chunk oc chunk in
         let pos = pos + chunk.len in
@@ -73,7 +79,7 @@ module Body = struct
 
   let rec write_chunks_stream oc f =
     f () >>= function
-    | None -> Lwt_io.write oc "\r\n"
+    | None -> write_last_chunk oc
     | Some chunk ->
         let* () = write_chunk oc chunk in
         write_chunks_stream oc f
