@@ -54,7 +54,12 @@ let%expect_test "read line" =
   test line (String.length line + 10);
   [%expect {| failed to read line |}];
   test line (String.length line - 1);
-  [%expect {| failed to read line |}]
+  [%expect {| failed to read line |}];
+  let line = "\r\n" in
+  test line (String.length line);
+  [%expect {| read line: "" |}];
+  test line (String.length line - 1);
+  [%expect {| read line: "" |}]
 
 let%expect_test "read fixed" =
   let src = "foobar" in
