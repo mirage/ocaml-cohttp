@@ -22,6 +22,12 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- http: `Header.get_content_range` and `Header.get_transfer_encoding` no
+  longer raise `End_of_file` on a truncated `Content-Range` value such as
+  `bytes 0-1/`, and ignore a range whose end is before its start, which gave
+  a negative length. Both are now treated as a missing `Content-Range`.
+  (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

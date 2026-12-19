@@ -348,6 +348,16 @@ let transfer_encoding_tests () =
   let sh = H.get_multi_concat h "transfer-encoding" in
   aeso "transfer_encoding_get_is_ordered" (Some "gzip,chunked") sh
 
+let content_range_tests () =
+  let crange v = H.get_content_range (H.of_list [ ("content-range", v) ]) in
+  let aeio = Alcotest.(check (option int64)) in
+  aeio "valid" (Some 101L) (crange "bytes 200-300/1000");
+  aeio "missing total" None (crange "bytes 0-1/");
+  aeio "missing end" None (crange "bytes 0-");
+  aeio "missing range" None (crange "bytes ");
+  aeio "overflow" None (crange "bytes 0-1/99999999999999999999");
+  aeio "end before start" None (crange "bytes 5-1/10")
+
 let large_header () =
   let sz = 1024 * 1024 * 100 in
   let h = H.init () in
@@ -382,6 +392,7 @@ let tests =
       ("Header.update_all", `Quick, update_all_tests);
       ("many headers", `Slow, many_headers);
       ("transfer encoding is in correct order", `Quick, transfer_encoding_tests);
+      ("malformed content-range", `Quick, content_range_tests);
     ]
     @
     if Sys.word_size = 64 then [ ("large header", `Slow, large_header) ] else []

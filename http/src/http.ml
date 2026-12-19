@@ -285,7 +285,7 @@ module Header = struct
             (start, fini, total))
       in
       Some (start, fini, total)
-    with Scanf.Scan_failure _ -> None
+    with Scanf.Scan_failure _ | Failure _ | End_of_file -> None
 
   (* If we see a "Content-Range" header, than we should limit the
      number of bytes we attempt to read *)
@@ -298,7 +298,7 @@ module Header = struct
             match parse_content_range range_s with
             | Some (start, fini, total) ->
                 (* some sanity checking before we act on these values *)
-                if fini < total && start <= total && 0L <= start && 0L <= total
+                if fini < total && start <= fini && 0L <= start && 0L <= total
                 then
                   let num_bytes_to_read = Int64.add (Int64.sub fini start) 1L in
                   Some num_bytes_to_read
