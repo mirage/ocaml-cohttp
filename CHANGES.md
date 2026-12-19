@@ -22,6 +22,12 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- cohttp-lwt: when the server closes a connection before answering requests
+  already sent on it, only requests with an idempotent method (GET, HEAD,
+  OPTIONS, TRACE, PUT, DELETE) fail with `Connection.Retry`. Others, such as
+  POST, fail with `Failure`, since the server may have processed them.
+  `Connection_cache` used to send them again, up to `retry` times. (#1159 @avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

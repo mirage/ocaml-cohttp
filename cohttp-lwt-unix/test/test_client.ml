@@ -196,6 +196,50 @@ let test_cache uri =
   (* <- this is a partial application *)
   tests handler uri
 
+(* A server that reads each request and closes the connection without
+ * answering may have processed it. The cache retries a GET, but not a POST,
+ * which used to reach the server three times (#1159). *)
+let test_cache_close_before_response () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >>= fun () ->
+  Lwt_unix.listen socket 8;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  let received = ref 0 in
+  let rec serve () =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    incr received;
+    Lwt_unix.close fd >>= serve
+  in
+  let server = serve () in
+  let call meth =
+    received := 0;
+    let handler = Cache.call (Cache.create ()) in
+    Lwt.try_bind
+      (fun () -> handler ~body:(`String "amount=10") meth uri)
+      (fun (_, body) -> Body.drain_body body >|= fun () -> None)
+      (fun e -> Lwt.return_some e)
+    >|= fun e -> (e, !received)
+  in
+  Lwt.finalize
+    (fun () ->
+      call `GET >>= fun (e, received) ->
+      assert_bool "GET fails with Retry" (e = Some Connection.Retry);
+      assert_equal ~printer:string_of_int 3 received;
+      call `POST >|= fun (e, received) ->
+      assert_bool "POST fails, but not with Retry"
+        (match e with Some Connection.Retry | None -> false | Some _ -> true);
+      assert_equal ~printer:string_of_int 1 received)
+    (fun () ->
+      Lwt.cancel server;
+      Lwt_unix.close socket)
+
 (* In case you want to stick with the convenience Client.{call, get, put, ...}
  * functions, you may set another default connection cache: *)
 
@@ -230,6 +274,7 @@ let tests uri =
     ("unknown persistence connection", fun () -> test_unknown uri);
     ("cache", fun () -> test_cache uri);
     ("high-level cached interface", fun () -> test_client_cached uri);
+    ("close before response with cache", test_cache_close_before_response);
   ]
 
 let _ =

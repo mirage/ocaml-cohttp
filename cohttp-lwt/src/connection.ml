@@ -99,6 +99,24 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Closing _ | Half _ -> true
     | Closed | Failed _ -> true
 
+  (* [fail_sent connection] fails the requests of [in_flight] once the remote
+     end closed [connection]. They may have been processed, so only those with
+     an idempotent method (RFC 9110, section 9.2.2) may be retried. *)
+  let fail_sent connection =
+    let closed =
+      Failure "Cohttp_lwt failed to read response: connection closed"
+    in
+    Queue.iter
+      (fun { meth; res_r; _ } ->
+        match meth with
+        | `GET | `HEAD | `OPTIONS | `TRACE | `PUT | `DELETE ->
+            Lwt.wakeup_later_exn res_r Retry
+        | `POST | `PATCH | `CONNECT | `Other _ ->
+            Lwt.wakeup_later_exn res_r closed)
+      connection.in_flight;
+    Queue.clear connection.in_flight;
+    Lwt_condition.broadcast_exn connection.condition Retry
+
   let rec reader connection =
     match connection.state with
     | Connecting _ | Failed _ -> assert false
@@ -156,7 +174,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         | `Eof ->
             close_with Closed connection;
             connection.finalise connection >>= fun () ->
-            queue_fail connection connection.in_flight Retry;
+            fail_sent connection;
             Lwt.return_unit
         | `Invalid reason ->
             let e = Failure ("Cohttp_lwt failed to read response: " ^ reason) in
