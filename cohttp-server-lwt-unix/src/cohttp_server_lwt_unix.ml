@@ -330,18 +330,22 @@ let create ?on_exn callback =
   let on_exn = match on_exn with None -> Hook | Some f -> Callback f in
   { on_exn; callback }
 
-let rec read_request ic =
+(* [buffered] is the length of the input buffer at the previous partial parse.
+   A refill that adds nothing means that the buffer is full. *)
+let rec read_request ?(buffered = -1) ic =
   let result =
     Input_channel.with_input_buffer ic ~f:(fun buf ~pos ~len ->
         match Http.Private.Parser.parse_request ~pos ~len buf with
         | Ok (req, consumed) -> (`Ok req, consumed)
-        | Error Partial -> (`Partial, 0)
+        | Error Partial -> (`Partial len, 0)
         | Error (Msg msg) -> (`Invalid msg, 0))
   in
   match result with
-  | `Partial -> (
+  | `Partial len when len = buffered ->
+      Lwt.return (`Error "Request header too large")
+  | `Partial len -> (
       Input_channel.refill ic >>= function
-      | `Ok -> read_request ic
+      | `Ok -> read_request ~buffered:len ic
       | `Eof -> Lwt.return `Eof)
   | `Ok req -> Lwt.return (`Ok req)
   | `Invalid msg -> Lwt.return (`Error msg)

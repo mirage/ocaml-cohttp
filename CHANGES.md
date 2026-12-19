@@ -154,6 +154,12 @@
   opened. If the file grew while it was being sent, the extra bytes used to
   be sent too which corrupted subsequent responses. (@avsm)
 
+- cohttp and cohttp-server-lwt-unix now reject requests whose request line
+  and headers exceed the input buffer (16 KiB by default). The reader reports
+  `Request header too large`. Previously, a refill could succeed without
+  adding any bytes, causing the reader to loop forever on `cohttp-mirage`
+  and `cohttp-server-lwt-unix`. (#1180 @avsm)
+
 - cohttp-async: a server that keeps a connection alive now waits until the
   body of a request has been read before reading the next request, even when
   the handler closed the body pipe early. The next request used to be read
