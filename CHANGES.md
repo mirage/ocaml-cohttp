@@ -22,6 +22,13 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- http: the request parser rejects a method or request-target that contains
+  a control character, such as CR, LF or HTAB, and a field value that
+  contains LF or NUL. These used to be accepted and re-emitted unchanged by
+  the serialisers. A request line without a version, a field line without a
+  colon and an obs-fold continuation line are now errors instead of a
+  request for more input, which left the connection waiting. (#1156 @avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

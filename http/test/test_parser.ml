@@ -182,6 +182,35 @@ let parse_proxy_get () =
   in
   assert_req_success ~here:[ [%here] ] ~expected_req ~expected_consumed:104 buf
 
+let reject_malformed_lines () =
+  let parse buf =
+    match Parser.parse_request buf with
+    | Ok _ -> "Ok"
+    | Error Parser.Partial -> "Partial"
+    | Error (Parser.Msg msg) -> msg
+  in
+  let request_line = "Invalid character in request line" in
+  List.iter
+    ~f:(fun (buf, expect) ->
+      [%test_result: string] ~message:buf ~expect (parse buf))
+    [
+      ("GET /foo\r\nEvil: 1 HTTP/1.1\r\n\r\n", request_line);
+      ("GET /foo\nEvil: 1 HTTP/1.1\r\n\r\n", request_line);
+      ("GET\r\nEvil: 1 / HTTP/1.1\r\n\r\n", request_line);
+      ("GET\t/ HTTP/1.1\r\n\r\n", request_line);
+      ("GET /\r\n\r\n", request_line);
+      ("GET / HTTP/1.1\r\nX: a\nEvil: 1\r\n\r\n", "Invalid header value");
+      ("GET / HTTP/1.1\r\nX: a\000b\r\n\r\n", "Invalid header value");
+      ( "GET / HTTP/1.1\r\nHost: a\r\nfoo\r\n\r\n",
+        "Invalid header: Missing colon" );
+      ("GET / HTTP/1.1\r\nX: a\r\n b\r\n\r\n", "Invalid header: Missing colon");
+      ("GET / HTTP/1.1\r\nX: a\r\n b: c\r\n\r\n", "Invalid Header Key");
+      ("GET /fo", "Partial");
+      ("GET / HTTP/1.1\r\nHo", "Partial");
+      ("GET / HTTP/1.1\r\nHost: a", "Partial");
+      ("GET / HTTP/1.1\r\nHost: a\tb\r\n\r\n", "Ok");
+    ]
+
 open Base_quickcheck
 
 let parse_chunk_length () =
@@ -271,6 +300,8 @@ let () =
           test_case "parse result notified offset of start of optional body"
             `Quick parse_result_notifies_start_of_body;
           test_case "parse a proxy GET request" `Quick parse_proxy_get;
+          test_case "reject control characters and malformed lines" `Quick
+            reject_malformed_lines;
         ] );
       ( "chunked encoding",
         [

@@ -17,4 +17,4 @@ let%expect_test "line folding" =
      foboar"
   in
   print_request (Parser.parse_request buf);
-  [%expect {| partial header |}]
+  [%expect {| Invalid header: Missing colon |}]
