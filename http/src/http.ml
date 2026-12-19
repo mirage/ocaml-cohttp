@@ -309,14 +309,21 @@ module Header = struct
   let get_connection_close headers =
     match get headers "connection" with Some "close" -> true | _ -> false
 
+  (* The body is chunked when chunked is the final transfer coding. Codings
+     are case-insensitive and the list may contain empty elements. *)
+  let is_chunked te =
+    let codings = List.map String.trim (String.split_on_char ',' te) in
+    match List.rev (List.filter (fun c -> c <> "") codings) with
+    | last :: _ -> caseless_equal last "chunked"
+    | [] -> false
+
   (* Parse the transfer-encoding and content-length headers to
    * determine how to decode a body *)
   let get_transfer_encoding headers =
-    (* It should actually be [get] as the interesting value is actually the last.*)
     match
       get_multi_concat ~list_value_only:true headers "transfer-encoding"
     with
-    | Some "chunked" -> Transfer.Chunked
+    | Some te when is_chunked te -> Transfer.Chunked
     | Some _ | None -> (
         match get_content_range headers with
         | Some len -> Transfer.Fixed len
