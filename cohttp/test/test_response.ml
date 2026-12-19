@@ -121,6 +121,20 @@ let write_not_modified () =
     "HTTP/1.1 304 Not Modified\r\n\r\n"
     (write_response (Response.make ~status:`Not_modified ()))
 
+let read_malformed_header () =
+  let ic =
+    String_io.open_in
+      "HTTP/1.1 200 OK\r\n\
+       content-length: 0\r\n\
+       malformed\r\n\
+       transfer-encoding: chunked\r\n\
+       \r\n"
+  in
+  match Response_io.read ic with
+  | `Invalid _ -> ()
+  | `Ok _ -> Alcotest.fail "a header line without a colon was accepted"
+  | `Eof -> Alcotest.fail "unexpected end of input"
+
 let () =
   Alcotest.run "test_response"
     [
@@ -145,4 +159,5 @@ let () =
           ("204 No Content", `Quick, write_no_content);
           ("304 Not Modified", `Quick, write_not_modified);
         ] );
+      ("Parsing", [ ("malformed header", `Quick, read_malformed_header) ]);
     ]

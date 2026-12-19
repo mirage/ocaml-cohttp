@@ -16,5 +16,13 @@
 
 module Make (IO : S.IO) : sig
   val parse : IO.ic -> Header.t IO.t
+  (** [parse ic] reads header lines up to an empty line or the end of input. It
+      stops early, leaving the rest of the input unread, at a line without a
+      colon. *)
+
+  val read : IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
+  (** [read ic] is like {!parse} but returns [`Invalid reason] at a line without
+      a colon. *)
+
   val write : Header.t -> IO.oc -> unit IO.t
 end

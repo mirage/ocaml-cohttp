@@ -94,9 +94,10 @@ module Make (IO : S.IO) = struct
     parse_response_fst_line ic >>= function
     | `Eof -> return `Eof
     | `Invalid _reason as r -> return r
-    | `Ok (version, status) ->
-        Header_IO.parse ic >>= fun headers ->
-        return (`Ok { headers; version; status })
+    | `Ok (version, status) -> (
+        Header_IO.read ic >>= function
+        | `Ok headers -> return (`Ok { headers; version; status })
+        | `Invalid _ as r -> return r)
 
   let make_body_reader t ic = Transfer_IO.make_reader (encoding t) ic
   let read_body_chunk = Transfer_IO.read

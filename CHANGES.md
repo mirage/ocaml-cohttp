@@ -22,6 +22,11 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- cohttp: `Response.read` returns `` `Invalid `` when a header line has no
+  colon. It used to stop reading headers at that line, so the remaining
+  header lines were read as the body. `Header_io.parse` keeps its behaviour,
+  and the new `Header_io.read` reports the error. (#1032 @avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
