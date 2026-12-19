@@ -22,6 +22,12 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- cohttp: the chunked body reader raises `Failure` when a chunk size is
+  invalid, when chunk data is not followed by CRLF, or when the input ends
+  before the last chunk. It used to end the body as if it were complete, so a
+  truncated body looked whole and a server read the rest of the stream as the
+  next request. Later reads of the same body raise too. (#849 @avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
