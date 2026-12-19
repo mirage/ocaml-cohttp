@@ -1,5 +1,6 @@
 (executable
  (name test_async_integration)
+ (modules test_async_integration)
  (libraries
   cohttp_async_test
   async_unix
@@ -14,3 +15,14 @@
  (package cohttp-async)
  (action
   (run ./test_async_integration.exe)))
+
+(executable
+ (name test_client_reset)
+ (modules test_client_reset)
+ (libraries async base core cohttp-async threads.posix unix uri))
+
+(rule
+ (alias runtest)
+ (package cohttp-async)
+ (action
+  (run ./test_client_reset.exe)))
