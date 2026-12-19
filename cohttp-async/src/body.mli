@@ -21,6 +21,14 @@ module Private : sig
   val pipe_of_body :
     ('a -> Cohttp.Transfer.chunk Deferred.t) -> 'a -> string Pipe.Reader.t
 
+  val pipe_of_body_with_finished :
+    ('a -> Cohttp.Transfer.chunk Deferred.t) ->
+    'a ->
+    string Pipe.Reader.t * unit Deferred.t
+  (** [pipe_of_body_with_finished read_chunk ic] is [pipe_of_body read_chunk ic]
+      paired with a deferred that is determined once the whole body has been
+      read from [ic], even if the pipe was closed earlier. *)
+
   val disable_chunked_encoding : t -> (t * int64) Deferred.t
   val drain : t -> unit Deferred.t
 end

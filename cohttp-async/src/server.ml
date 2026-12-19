@@ -26,12 +26,15 @@ let listening_on t = Tcp.Server.listening_on t.server
 let read_body req rd =
   match Http.Request.has_body req with
   (* TODO maybe attempt to read body *)
-  | `No | `Unknown -> `Empty
+  | `No | `Unknown -> (`Empty, Deferred.unit)
   | `Yes ->
       (* Create a Pipe for the body *)
       let reader = Io.Request.make_body_reader req rd in
-      let pipe = Body.Private.pipe_of_body Io.Request.read_body_chunk reader in
-      `Pipe pipe
+      let pipe, finished =
+        Body.Private.pipe_of_body_with_finished Io.Request.read_body_chunk
+          reader
+      in
+      (`Pipe pipe, finished)
 
 let collect_errors writer ~f =
   let monitor = Writer.monitor writer in
@@ -55,7 +58,7 @@ let handle_client handle_request sock rd wr =
           Io.Request.read rd >>= function
           | `Eof | `Invalid _ -> Deferred.unit
           | `Ok req -> (
-              let req_body = read_body req rd in
+              let req_body, req_body_read = read_body req rd in
               handle_request ~body:req_body sock req >>= function
               | `Expert (res, handler) ->
                   Io.Response.write_header res wr >>= fun () ->
@@ -95,6 +98,9 @@ let handle_client handle_request sock rd wr =
                     res wr
                   >>= fun () ->
                   Body.Private.drain req_body >>= fun () ->
+                  (* The handler may have closed the body pipe before the body
+                     was read. Wait until the body reader is done with [rd]. *)
+                  req_body_read >>= fun () ->
                   if keep_alive then loop rd wr sock handle_request
                   else Deferred.unit)
       in
