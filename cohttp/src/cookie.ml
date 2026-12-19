@@ -89,7 +89,7 @@ module Set_cookie_hdr = struct
   let extract_1_1 _cstr alist = alist
 
   let extract_1_0 cstr alist =
-    let attrs = Stringext.split_trim_left cstr ~on:",;" ~trim:" \t" in
+    let attrs = Stringext.split_trim_left cstr ~on:";" ~trim:" \t" in
     let attrs =
       List.map
         (fun attr ->
