@@ -22,6 +22,11 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- cohttp: `Cookie.Set_cookie_hdr.serialize` and `Cookie.Cookie_hdr.serialize`
+  raise `Invalid_argument` when a cookie name, value, path or domain contains
+  `;`, CR, LF or NUL. These were copied into the header unchanged, so a value
+  could add cookie attributes or, with CR LF, new header lines. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
