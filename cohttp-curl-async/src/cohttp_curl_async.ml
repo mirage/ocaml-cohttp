@@ -53,7 +53,8 @@ module Context = struct
       finished ()
     in
     let on_timer () =
-      Curl.Multi.action_timeout t.mt;
+      (* [action_timeout'] only exists since curl 0.10.1. *)
+      (Curl.Multi.action_timeout [@alert "-deprecated"]) t.mt;
       finished ()
     in
     Curl.Multi.set_timer_function t.mt (fun timeout ->
