@@ -9,7 +9,7 @@ let handler ~body:_ _sock _req = Server.respond_string ~headers text
 
 let start_server port () =
   Cohttp_async.Server.create ~on_handler_error:`Raise
-    (Tcp.Where_to_listen.of_port port)
+    (Tcp.Where_to_listen.bind_to Localhost (On_port port))
     handler
   >>= fun server ->
   Deferred.forever () (fun () ->

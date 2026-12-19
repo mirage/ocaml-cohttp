@@ -8,7 +8,10 @@ let server_callback _conn _req _body =
   Server.respond_string ~headers ~status:`OK ~body:text ()
 
 let main () =
-  Server.create ~backlog:11_000 (Server.make ~callback:server_callback ())
+  let open Lwt.Syntax in
+  let* ctx = Conduit_lwt_unix.init ~src:"127.0.0.1" () in
+  let ctx = Cohttp_lwt_unix.Net.init ~ctx () in
+  Server.create ~backlog:11_000 ~ctx (Server.make ~callback:server_callback ())
 
 let () =
   Printexc.record_backtrace true;
