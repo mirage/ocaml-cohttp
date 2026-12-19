@@ -56,19 +56,19 @@
           };
           cohttp-curl = pkg {
             pname = "cohttp-curl";
-            propagatedBuildInputs = [ ocurl http stringext ];
+            propagatedBuildInputs = [ curl http stringext ];
           };
           cohttp-curl-lwt = pkg {
             pname = "cohttp-curl-lwt";
             checkInputs = [ alcotest cohttp-lwt-unix cohttp cohttp-lwt conduit-lwt ounit2 uri ];
-            propagatedBuildInputs = [ ocurl cohttp-curl http stringext lwt ];
+            propagatedBuildInputs = [ curl cohttp-curl http stringext lwt ];
             __darwinAllowLocalNetworking = true;
           };
           cohttp-curl-async = pkg {
             pname = "cohttp-curl-async";
             checkInputs = [ uri fmt ounit2 alcotest cohttp-async ];
             propagatedBuildInputs = [
-              ocurl http stringext cohttp-curl core core_unix
+              curl http stringext cohttp-curl core core_unix
               async_kernel async_unix
             ];
           };

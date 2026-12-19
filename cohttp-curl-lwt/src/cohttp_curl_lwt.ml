@@ -92,7 +92,8 @@ module Context = struct
     in
     let on_timer _ =
       Lwt_engine.stop_event t.timer_event;
-      (try Curl.Multi.action_timeout t.mt
+      (* [action_timeout'] only exists since curl 0.10.1. *)
+      (try (Curl.Multi.action_timeout [@alert "-deprecated"]) t.mt
        with exn ->
          (* I'm not sure where to report this error *)
          !Lwt.async_exception_hook exn);
