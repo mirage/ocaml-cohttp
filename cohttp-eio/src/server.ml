@@ -150,17 +150,19 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
   in
   handle ()
 
-let run ?max_connections ?additional_domains ?stop ~on_error socket server =
+let handle_connection t socket peer_address =
+  Eio.Switch.run @@ fun sw ->
+  let () =
+    Logs.info (fun m ->
+        m "%a: accept connection" Eio.Net.Sockaddr.pp peer_address)
+  and input = Eio.Buf_read.of_flow ~max_size:max_int socket in
+  try
+    Eio.Buf_write.with_flow socket @@ fun output ->
+    callback t (sw, peer_address) input output
+  with Eio.Io (Eio.Net.E (Connection_reset _), _) ->
+    Logs.info (fun m ->
+        m "%a: connection reset" Eio.Net.Sockaddr.pp peer_address)
+
+let run ?max_connections ?additional_domains ?stop ~on_error socket t =
   Eio.Net.run_server socket ?max_connections ?additional_domains ?stop ~on_error
-    (fun socket peer_address ->
-      Eio.Switch.run @@ fun sw ->
-      let () =
-        Logs.info (fun m ->
-            m "%a: accept connection" Eio.Net.Sockaddr.pp peer_address)
-      and input = Eio.Buf_read.of_flow ~max_size:max_int socket in
-      try
-        Eio.Buf_write.with_flow socket @@ fun output ->
-        callback server (sw, peer_address) input output
-      with Eio.Io (Eio.Net.E (Connection_reset _), _) ->
-        Logs.info (fun m ->
-            m "%a: connection reset" Eio.Net.Sockaddr.pp peer_address))
+    (handle_connection t)
