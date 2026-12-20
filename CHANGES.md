@@ -1,5 +1,11 @@
 ## dev
 
+- cohttp-async: when the server closes the connection while the client sends a
+  request, the call fails, or returns the response that the server sent first,
+  and the writer of the connection no longer raises EPIPE or ECONNRESET to its
+  monitor, which ended the program. With https, this also needs the fix of
+  mirage/ocaml-conduit#445 in conduit-async. (#1167 @balat)
+
 - cohttp-server-lwt-unix: a chunked response now ends with the last chunk, which
   was missing: a client could not find its end, and an empty chunk in a stream
   ended the body. (@balat)

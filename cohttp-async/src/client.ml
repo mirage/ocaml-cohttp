@@ -37,6 +37,11 @@ module Net = struct
           | _ -> `TCP (addr, port)))
     >>= fun mode ->
     Conduit_async.V2.connect ?interrupt mode >>| fun (r, w) ->
+    (* If the server closes the connection while a request is sent, the call
+       fails as its response cannot be read, or returns the response that the
+       server sent first: the failure of the writer must not also reach the
+       monitor of the connection, which would end the program. *)
+    Writer.set_raise_when_consumer_leaves w false;
     (Input_channel.create r, w)
 end
 
