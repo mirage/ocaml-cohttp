@@ -68,6 +68,10 @@
   such as `HTTP/1.1 BAD`, returns `` `Invalid `` instead of raising
   `Failure "int_of_string"`. (@avsm)
 
+- cohttp-bench: the `lwt_unix_server` and `async_server` benchmarks listen
+  on the loopback interface only, like `eio_server` and
+  `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
