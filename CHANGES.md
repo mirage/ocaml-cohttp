@@ -109,6 +109,13 @@
   `;`, CR, LF or NUL. These were copied into the header unchanged, so a value
   could add cookie attributes or, with CR LF, new header lines. (@avsm)
 
+- cohttp-async: a server that keeps a connection alive now waits until the
+  body of a request has been read before reading the next request, even when
+  the handler closed the body pipe early. The next request used to be read
+  while the body was still being read from the same connection, which failed
+  the connection. `Client.Connection.request` (and so `Client.callv`) waits
+  in the same way before it reads the next response. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

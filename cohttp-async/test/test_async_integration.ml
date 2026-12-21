@@ -110,8 +110,95 @@ let ts =
         ("expert response", expert_pipelined);
       ])
 
+let span_ms ms = Core.Time_float.Span.of_ms ms
+
+(* Reads a response head, or a request head, up to its empty line. *)
+let rec read_head rd acc =
+  Async_unix.Reader.read_line rd >>= function
+  | `Eof | `Ok "" -> return (List.rev acc)
+  | `Ok line -> read_head rd (line :: acc)
+
+let server_body_closed_early () =
+  (* The body of the first request arrives after the handler has closed the
+     body pipe and responded. It is read as a body and not as a request. *)
+  let smuggled = "GET /smuggled HTTP/1.1\r\nHost: h\r\n\r\n" in
+  let paths = ref [] in
+  let errors = ref [] in
+  Server.create
+    ~on_handler_error:(`Call (fun _ e -> errors := e :: !errors))
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os
+    (fun ~body _ req ->
+      paths := Uri.path (Request.uri req) :: !paths;
+      Pipe.close_read (Body.to_pipe body);
+      Server.respond_string "OK")
+  >>= fun server ->
+  let port = Server.listening_on server in
+  Async_unix.Tcp.connect
+    (Async_unix.Tcp.Where_to_connect.of_host_and_port
+       { host = "127.0.0.1"; port })
+  >>= fun (_, rd, wr) ->
+  Async_unix.Writer.writef wr
+    "POST /first HTTP/1.1\r\nHost: h\r\nContent-Length: %d\r\n\r\n"
+    (String.length smuggled);
+  read_head rd [] >>= fun _ ->
+  Async_unix.Reader.really_read rd (Bytes.create 2) >>= fun _ ->
+  Async_unix.Clock.after (span_ms 100.) >>= fun () ->
+  Async_unix.Writer.write wr smuggled;
+  Async_unix.Writer.write wr
+    "GET /second HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n";
+  Async_unix.Clock.with_timeout (span_ms 5000.) (Async_unix.Reader.contents rd)
+  >>= fun _ ->
+  Async_unix.Writer.close wr >>= fun () ->
+  Server.close server >>| fun () ->
+  assert_equal ~printer:Int.to_string 0 (List.length !errors);
+  assert_equal ~printer:(String.concat ~sep:", ") [ "/first"; "/second" ]
+    (List.rev !paths)
+
+let client_body_closed_early () =
+  (* The next request on a connection waits until the body of the previous
+     response has been read, even if its pipe was closed early. *)
+  Async_unix.Tcp.Server.create ~on_handler_error:`Ignore
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun _ rd wr ->
+      read_head rd [] >>= fun _ ->
+      Async_unix.Writer.write wr "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n";
+      Async_unix.Writer.write wr "12345";
+      Async_unix.Clock.after (span_ms 100.) >>= fun () ->
+      Async_unix.Writer.write wr "67890";
+      read_head rd [] >>= fun _ ->
+      Async_unix.Writer.write wr "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n";
+      Async_unix.Writer.write wr "second";
+      Async_unix.Writer.flushed wr)
+  >>= fun server ->
+  let port = Async_unix.Tcp.Server.listening_on server in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  Client.Connection.connect uri >>= fun conn ->
+  Client.Connection.request conn (Request.make uri) >>= fun (_, body) ->
+  let body = Body.to_pipe body in
+  Pipe.read body >>= fun _ ->
+  Pipe.close_read body;
+  Async_unix.Clock.with_timeout (span_ms 5000.)
+    ( Client.Connection.request conn (Request.make uri) >>= fun (_, body) ->
+      Body.to_string body )
+  >>= fun result ->
+  Client.Connection.close conn >>= fun () ->
+  Async_unix.Tcp.Server.close server >>| fun () ->
+  match result with
+  | `Result body -> assert_equal ~printer:Fn.id "second" body
+  | `Timeout -> assert_failure "second request did not complete"
+
+let body_closed_early =
+  [
+    ("server request body closed early", server_body_closed_early);
+    ("client response body closed early", client_body_closed_early);
+  ]
+  |> Deferred.List.map ~how:`Sequential ~f:(fun (name, test) ->
+      try_with test >>| fun res ->
+      name >:: fun () -> match res with Ok () -> () | Error exn -> raise exn)
+  >>| fun tests -> "Body closed early" >::: tests
+
 let () =
   ts
+  >>= (fun ts -> body_closed_early >>| fun bc -> "All" >::: [ ts; bc ])
   |> run_async_tests
   >>= (fun _ -> Async_unix.Shutdown.exit 0)
   |> don't_wait_for;
