@@ -1,6 +1,21 @@
 ## dev
 
+### Build requirements
+
+- All packages now require Dune 3.23 or later. (@avsm)
+- cohttp-eio and cohttp-bench now require Eio 1.4 or later. (#1157 @talex5)
+
 ### API changes
+
+- `Cohttp_eio.Server.handle_connection` serves HTTP requests on an already
+  connected socket. Applications can supply their own accept loop, and tests
+  can use a socket pair without opening a listening port. (#961, #1166 @talex5)
+
+- `Http.Request.has_body` and `Cohttp.Request.has_body` now use the framing
+  headers regardless of the HTTP method. Both return
+  `` `Yes `` for GET and HEAD requests with a positive `Content-Length` or
+  chunked encoding. With no framing headers, they return `` `No `` even for
+  methods such as POST that used to return `` `Unknown ``. (#1152 @thevilledev)
 
 - http: `Http.Private.Parser.parse_request` now returns `Error (Msg _)` for a
   missing HTTP version, a header line without a colon or a folded header
@@ -9,8 +24,8 @@
   and LF or NUL in header values. (#1156, #1182 @avsm)
 
 - cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
-  works on a header line without a colon. `parse` still stops and
-  returns the headers read so far.  (#1032, #1179 @avsm)
+  returns `` `Invalid reason `` on a header line without a colon. `parse`
+  still stops there and returns the headers read so far. (#1032, #1179 @avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.serialize` and
   `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
@@ -54,6 +69,13 @@
   the pipe early. `pipe_of_body` still returns just the pipe. (#1184 @avsm)
 
 ### Other fixes
+
+- cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
+  and 0.10.1. (#1164 @balat @talex5)
+
+- The Nix flake now provides the Lwt command-line tools in
+  `cohttp-lwt-unix-bin`. Users of `cohttp-lwt-unix` no longer pull in
+  `cmdliner`, and `http` only needs `ppx_expect` for its tests. (@avsm)
 
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
@@ -101,8 +123,8 @@
   line. (@avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
-  `;` only (RFC 6265). It used to also split on `,` which wa pretty old
-  behaviour and could help smuggle/obfuscate Secure headers. (@avsm)
+  `;` only (RFC 6265). A comma in a cookie value used to start a new
+  attribute, so `id=a,secure` could set the `Secure` flag. (#1170 @avsm)
 
 - http: `Header.get_content_range` and `Header.get_transfer_encoding` no
   longer raise `End_of_file` on a truncated `Content-Range` value such as

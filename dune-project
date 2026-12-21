@@ -191,7 +191,7 @@
  (name cohttp-async)
  (synopsis "CoHTTP implementation for the Async concurrency library")
  (description
-  "An implementation of an HTTP client and server using the Async\nconcurrency library. See the `Cohttp_async` module for information\non how to use this.  The package also installs `cohttp-curl-async`\nand a `cohttp-server-async` binaries for quick uses of a HTTP(S)\nclient and server respectively.\n")
+  "An HTTP client and server for the Async concurrency library. See the\n`Cohttp_async` module for the API and `cohttp-async/bin/` in the source\ntree for example client and server programs.\n")
  (depends
   (ocaml
    (>= 4.14))

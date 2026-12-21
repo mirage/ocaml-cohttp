@@ -18,8 +18,8 @@ libraries:
 * `Cohttp_lwt_jsoo` compiles to a JavaScript module that maps the Cohttp
   calls to XMLHTTPRequests.  This is used to compile OCaml libraries like
   the GitHub bindings to JavaScript and still run efficiently.
-* `Cohttp_curl` uses `libcurl`, via `ocurl`, as backend. It also comes
-  with lwt (`Cohttp_curl_lwt`) and async backends (`Cohttp_curl_async`).
+* `Cohttp_curl` uses the `curl` package's OCaml bindings to `libcurl`.
+  It provides shared code for `Cohttp_curl_lwt` and `Cohttp_curl_async`.
 * `Cohttp_eio` provides a direct-style HTTP/1.1 client and server for Eio.
   The server can handle connections across multiple OCaml domains.
 * `Cohttp_server_lwt_unix` uses lwt to implement a more efficient web server
@@ -62,6 +62,14 @@ You can also obtain the development release:
 
 ```
 $ opam pin add cohttp --dev-repo
+```
+
+Building from source requires Dune 3.23 or later. With Nix flakes enabled,
+you can run the same build and tests as the Nix CI job from the repository
+root.
+
+```sh
+nix develop -c dune build @runtest @check
 ```
 
 ## Client Tutorial
@@ -160,13 +168,12 @@ let body =
   | `Done (resp, body) -> Lwt.return (resp, body)
 ```
 
-Executing the code, which you can actually try by calling
-```
-$ dune exec examples/lwt_unix_doc/client_lwt_timeout.exe
-```
-the call will most likely fail with the following output
-```
-Fatal error: exception (Failure "Timeout expired")
+Run the [timeout example](cohttp-lwt-unix/examples/client_lwt_timeout.ml)
+from the repository root. If the request takes longer than 100 ms, the
+example raises `Failure "Timeout expired"`.
+
+```sh
+dune exec ./cohttp-lwt-unix/examples/client_lwt_timeout.exe
 ```
 
 Similarly, in the case of `cohttp-async` you can directly use Async's
@@ -407,42 +414,33 @@ for examples of use and links to up-to-date conduit documentation.
 
 ## Installed Binaries
 
-Cohttp comes with a few simple binaries that are handy, useful also to test cohttp
-itself, and can serve as examples of how to use the library. All binaries come in two
-flavours - Async and Lwt.
+Install `cohttp-lwt-unix-bin` to get the HTTP client `cohttp-curl-lwt`,
+the file server `cohttp-server-lwt` and the HTTP proxy `cohttp-proxy-lwt`.
 
-* `$ cohttp-curl-{lwt,async}`
-
-This is a simple curl utility implemented using cohttp. An example of an
-invocation is:
-
-```
-$ cohttp-curl-lwt -v -X GET "https://www.reddit.com/"
+```sh
+opam install cohttp-lwt-unix-bin
 ```
 
-* `$ cohttp-server-{lwt,async}`
+To try the server, run it from the repository root and bind it to loopback.
 
-This binary acts in a similar fashion to the Python `SimpleHTTPServer`. Just
-run `cohttp-server-async` in a directory and it will open up a local port and
-serve the files over HTTP.
-
-```
-$ cohttp-server-async
+```sh
+cohttp-server-lwt -s 127.0.0.1 -p 8080
 ```
 
-Assuming that the server is running in cohttp's source directory:
+In another terminal, fetch this README with the client.
 
-```
-$ cohttp-curl-lwt 'http://0.0.0.0:8080/README.md'
+```sh
+cohttp-curl-lwt http://127.0.0.1:8080/README.md
 ```
 
-Other examples using the async api are available in the
-[cohttp-async/examples](https://github.com/mirage/ocaml-cohttp/tree/master/cohttp-async/examples)
-folder in the sources.
+The [Async client and server](cohttp-async/bin/) and
+[Async examples](cohttp-async/examples/) are available in the source tree.
 
 ## Debugging
 
-You can activate some runtime debugging for the servers by setting `COHTTP_DEBUG` to any value different from `0` or `false`, and it will set a default debug-level logger on stdout.
+Set `COHTTP_DEBUG=1` to enable debug logging for `cohttp-lwt-unix`. The
+default reporter writes to stderr. Setting the variable to `0` or `false`
+disables automatic debug logging.
 
 Since both Cohttp and Conduit use `Logs` for debugging output, you can enable custom debugging in your code (if needed). For example, if you intend to make use of the `COHTTP_DEBUG` env variable, you could simply use
 
