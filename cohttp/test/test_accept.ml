@@ -73,6 +73,7 @@ let valid_media_ranges =
     ("*/*;qu=\"\\\"\"", [ (1000, (A.AnyMedia, [ ("qu", "\"") ])) ]);
     ( "*/*;f=\";q=0,text/plain\"",
       [ (1000, (A.AnyMedia, [ ("f", ";q=0,text/plain") ])) ] );
+    ("*/*;qu=\"\\\"a\"", [ (1000, (A.AnyMedia, [ ("qu", "\"a") ])) ]);
   ]
 
 let invalid_media_ranges = [ ("*/*;q=.", Parsing.Parse_error) ]

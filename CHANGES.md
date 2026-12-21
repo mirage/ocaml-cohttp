@@ -37,6 +37,11 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- cohttp: the Accept header lexer builds a quoted string in linear time.
+  It used to take time quadratic in the number of escaped quotes, and also
+  returned the parts of a quoted string that contains an escaped quote in
+  reverse order. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
