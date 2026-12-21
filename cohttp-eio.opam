@@ -19,7 +19,7 @@ homepage: "https://github.com/mirage/ocaml-cohttp"
 doc: "https://mirage.github.io/ocaml-cohttp/"
 bug-reports: "https://github.com/mirage/ocaml-cohttp/issues"
 depends: [
-  "dune" {>= "3.8"}
+  "dune" {>= "3.23"}
   "alcotest" {with-test & >= "1.7.0"}
   "base-domains"
   "cohttp" {= version}
@@ -39,6 +39,7 @@ depends: [
   "odoc" {with-doc}
 ]
 dev-repo: "git+https://github.com/mirage/ocaml-cohttp.git"
+x-maintenance-intent: ["(latest)"]
 build: [
   ["dune" "subst"] {dev}
   [
@@ -53,4 +54,3 @@ build: [
     "@doc" {with-doc}
   ]
 ]
-x-maintenance-intent: [ "(latest)" ]

@@ -1,4 +1,4 @@
-(lang dune 3.8)
+(lang dune 3.23)
 
 (name cohttp)
 
@@ -9,6 +9,8 @@
 (cram enable)
 
 (maintainers "Anil Madhavapeddy <anil@recoil.org>")
+
+(maintenance_intent "(latest)")
 
 (authors
  "Anil Madhavapeddy"
