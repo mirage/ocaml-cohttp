@@ -64,6 +64,10 @@
   `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
   fall back to `Content-Length` or to an unknown length (@avsm)
 
+- cohttp: reading a response whose status code is not three decimal digits,
+  such as `HTTP/1.1 BAD`, returns `` `Invalid `` instead of raising
+  `Failure "int_of_string"`. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

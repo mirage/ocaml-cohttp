@@ -73,6 +73,13 @@ module Make (IO : S.IO) = struct
 
   open IO
 
+  (* status-code = 3DIGIT *)
+  let status_code_of_string s =
+    let is_digit i = match s.[i] with '0' .. '9' -> true | _ -> false in
+    if String.length s = 3 && is_digit 0 && is_digit 1 && is_digit 2 then
+      Some (int_of_string s)
+    else None
+
   let parse_response_fst_line ic =
     let open Code in
     read_line ic >>= function
@@ -80,8 +87,12 @@ module Make (IO : S.IO) = struct
         match String.split_on_char ' ' response_line with
         | version_raw :: code_raw :: _ -> (
             match version_of_string version_raw with
-            | (`HTTP_1_0 | `HTTP_1_1) as v ->
-                return (`Ok (v, status_of_code (int_of_string code_raw)))
+            | (`HTTP_1_0 | `HTTP_1_1) as v -> (
+                match status_code_of_string code_raw with
+                | Some code -> return (`Ok (v, status_of_code code))
+                | None ->
+                    return (`Invalid ("Malformed response status: " ^ code_raw))
+                )
             | `Other _ ->
                 return (`Invalid ("Malformed response version: " ^ version_raw))
             )
