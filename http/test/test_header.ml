@@ -370,6 +370,26 @@ let content_length_tests () =
   aeio "empty" None (clen "");
   aeio "overflow" None (clen "99999999999999999999")
 
+let chunked_tests () =
+  let encoding =
+    Alcotest.testable
+      (fun fmt -> function
+        | Http.Transfer.Chunked -> Format.pp_print_string fmt "chunked"
+        | Fixed n -> Format.fprintf fmt "fixed %Ld" n
+        | Unknown -> Format.pp_print_string fmt "unknown")
+      (fun a b -> Http.Transfer.compare_encoding a b = 0)
+  in
+  let te l = H.get_transfer_encoding (H.of_list l) in
+  let check msg expected l = Alcotest.check encoding msg expected (te l) in
+  check "lowercase" Chunked [ ("transfer-encoding", "chunked") ];
+  check "capitalised" Chunked [ ("transfer-encoding", "Chunked") ];
+  check "uppercase" Chunked [ ("transfer-encoding", "CHUNKED") ];
+  check "list" Chunked [ ("transfer-encoding", "gzip, chunked") ];
+  check "empty element" Chunked [ ("transfer-encoding", "chunked ,") ];
+  check "two fields" Chunked
+    [ ("transfer-encoding", "gzip"); ("transfer-encoding", "chunked") ];
+  check "not chunked" Unknown [ ("transfer-encoding", "gzip") ]
+
 let large_header () =
   let sz = 1024 * 1024 * 100 in
   let h = H.init () in
@@ -406,6 +426,7 @@ let tests =
       ("transfer encoding is in correct order", `Quick, transfer_encoding_tests);
       ("malformed content-range", `Quick, content_range_tests);
       ("content-length is 1*DIGIT", `Quick, content_length_tests);
+      ("chunked transfer coding", `Quick, chunked_tests);
     ]
     @
     if Sys.word_size = 64 then [ ("large header", `Slow, large_header) ] else []

@@ -59,6 +59,11 @@
   not a sequence of decimal digits.  Values with a sign, an underscore or
   a radix prefix such as `0x10` are no longer read as numbers. (@avsm)
 
+- http: `Header.get_transfer_encoding` treats a body as chunked when
+  `chunked` is the final transfer coding.
+  `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
+  fall back to `Content-Length` or to an unknown length (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
