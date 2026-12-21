@@ -116,6 +116,14 @@
   the connection. `Client.Connection.request` (and so `Client.callv`) waits
   in the same way before it reads the next response. (@avsm)
 
+- cohttp-server-lwt-unix: a chunked request body is now read to its end.
+  The server used to stop after the first chunk, or after any partial read
+  of a chunk, and parse the rest of the body as the next request. A
+  malformed or truncated chunked body, including a chunk size outside the
+  RFC 9112 grammar, now makes `Context.read_body` and
+  `Context.discard_body` fail and closes the connection instead of ending
+  the body silently. Trailer fields are read and discarded. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

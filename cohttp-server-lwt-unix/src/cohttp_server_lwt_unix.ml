@@ -199,17 +199,26 @@ module Context = struct
       in
       Some res
 
-  let parse_chunksize chunk_size_hex =
-    let hex =
-      (* From https://tools.ietf.org/html/rfc7230#section-4.1.1
-          > The chunked encoding allows each chunk to include zero or
-          > more chunk extensions, immediately following the chunk-size
-      *)
-      try String.sub chunk_size_hex 0 (String.index chunk_size_hex ';')
-      with _ -> chunk_size_hex
-    in
-    Int64.of_string_opt ("0x" ^ hex)
+  let invalid_chunked_body msg =
+    Lwt.fail_with ("invalid chunked request body: " ^ msg)
 
+  let rec read_chunk_data t ~f ~init size =
+    if size = 0 then Lwt.return init
+    else
+      Input_channel.read t.ic size >>= function
+      | "" -> invalid_chunked_body "unexpected end of input"
+      | base ->
+          let len = String.length base in
+          let* init = f { Body.Substring.base; pos = 0; len } init in
+          read_chunk_data t ~f ~init (size - len)
+
+  let rec read_trailer t =
+    Input_channel.read_line_opt t.ic >>= function
+    | None -> invalid_chunked_body "unexpected end of input"
+    | Some "" -> Lwt.return_unit
+    | Some _ -> read_trailer t
+
+  (* RFC 9112 section 7.1. Fails if the body is malformed or truncated. *)
   let step_chunked :
       'a.
       t ->
@@ -218,19 +227,19 @@ module Context = struct
       'acc option Lwt.t =
    fun t ~f ~init ->
     Input_channel.read_line_opt t.ic >>= function
-    | None -> Lwt.return_none (* TODO invalid input *)
-    | Some "" -> Lwt.return_none
+    | None -> invalid_chunked_body "unexpected end of input"
     | Some line -> (
-        match parse_chunksize line with
-        | None -> Lwt.return_none
-        | Some size ->
-            let size = Int64.to_int size in
-            let* base = Input_channel.read t.ic size in
-            let chunk =
-              { Body.Substring.base; pos = 0; len = String.length base }
-            in
-            let+ init = f chunk init in
-            Some init)
+        match Http.Private.Parser.parse_chunk_length (line ^ "\r\n") with
+        | Error (Msg msg) -> invalid_chunked_body msg
+        | Error Partial -> invalid_chunked_body "invalid chunk size"
+        | Ok (0L, _) ->
+            let+ () = read_trailer t in
+            None
+        | Ok (size, _) -> (
+            let* init = read_chunk_data t ~f ~init (Int64.to_int size) in
+            Input_channel.read_line_opt t.ic >>= function
+            | Some "" -> Lwt.return_some init
+            | _ -> invalid_chunked_body "missing CRLF after chunk data"))
 
   let read_body t (encoding : Body.Encoding.t) ~init ~f =
     match encoding with
@@ -264,7 +273,13 @@ module Context = struct
           | Fixed i -> Fixed i
           | Unknown -> assert false
         in
-        let+ acc = read_body t encoding ~init ~f in
+        let+ acc =
+          Lwt.catch
+            (fun () -> read_body t encoding ~init ~f)
+            (fun exn ->
+              Lwt.wakeup_later_exn ru exn;
+              Lwt.fail exn)
+        in
         Lwt.wakeup_later ru ();
         acc
 
@@ -343,21 +358,26 @@ let handle_connection { callback; on_exn } (ic, oc) =
     | `Ok req ->
         let context = Context.create req ic oc in
         Lwt.dont_wait (fun () -> callback context) on_exn;
-        let* response =
+        let body =
           match context.request_body with
           | Unread -> assert false (* TODO *)
-          | Reading body ->
-              let+ (), response = Lwt.both body context.response_sent in
-              response
+          | Reading body -> body
         in
-        let keep_alive =
-          Http.Request.is_keep_alive req
-          &&
-          match Http.Header.connection (Http.Response.headers response) with
-          | Some `Keep_alive -> true
-          | Some `Close | Some (`Unknown _) -> false
-          | None -> Http.Response.version response = `HTTP_1_1
-        in
-        if keep_alive then loop callback ic oc else Lwt.return_unit
+        (* A request body that cannot be read leaves the connection at an
+           unknown position, so it is closed. *)
+        Lwt.try_bind
+          (fun () -> body)
+          (fun () ->
+            let* response = context.response_sent in
+            let keep_alive =
+              Http.Request.is_keep_alive req
+              &&
+              match Http.Header.connection (Http.Response.headers response) with
+              | Some `Keep_alive -> true
+              | Some `Close | Some (`Unknown _) -> false
+              | None -> Http.Response.version response = `HTTP_1_1
+            in
+            if keep_alive then loop callback ic oc else Lwt.return_unit)
+          (fun _ -> Lwt.return_unit)
   in
   loop callback (Input_channel.create ic) oc
