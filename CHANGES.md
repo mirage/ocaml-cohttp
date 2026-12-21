@@ -45,6 +45,10 @@
 - http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
   line. (@avsm)
 
+- cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
+  `;` only (RFC 6265). It used to also split on `,` which wa pretty old
+  behaviour and could help smuggle/obfuscate Secure headers. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

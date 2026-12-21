@@ -58,6 +58,24 @@ let valid_set_cookie () =
   aes "header value 1.1"
     "Domain=ocaml.org; Max-Age=100; Path=/foo/bar; Version=1" v
 
+let set_cookie_with_comma () =
+  let h =
+    Cohttp.Header.of_list
+      [
+        ( "Set-Cookie",
+          "id=a,secure; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/" );
+      ]
+  in
+  match Cohttp.Cookie.Set_cookie_hdr.extract h with
+  | [ (n, c) ] ->
+      aes "name" "id" n;
+      aes "value" "a,secure" (Cohttp.Cookie.Set_cookie_hdr.value c);
+      Alcotest.(check bool)
+        "secure" false
+        (Cohttp.Cookie.Set_cookie_hdr.secure c);
+      aeso "path" (Some "/") (Cohttp.Cookie.Set_cookie_hdr.path c)
+  | l -> Alcotest.failf "expected one cookie, got %d" (List.length l)
+
 let t_cookies = Alcotest.(list (pair string string))
 
 let cookie_with_eq_val () =
@@ -495,6 +513,7 @@ let () =
       ( "Cookie",
         [
           ("Valid Set-Cookie", `Quick, valid_set_cookie);
+          ("Set-Cookie with comma", `Quick, set_cookie_with_comma);
           ("Valid Cookie", `Quick, valid_cookie);
           ("Cookie with =", `Quick, cookie_with_eq_val);
           ("Ignores empty cookie", `Quick, ignores_empty_cookie);
