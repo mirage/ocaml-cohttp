@@ -32,7 +32,7 @@ module type Params = sig
   (** Should the response body data be chunked? *)
 
   val chunk_size : int
-  (** Size of chunks *)
+  (** Size of chunks. It must be positive when [chunked_response] is [true]. *)
 
   val convert_body_string : Js_of_ocaml.Js.js_string Js_of_ocaml.Js.t -> string
   (** JavaScript string to OCaml conversion. [Js.to_bytestring] or
@@ -43,11 +43,17 @@ module type Params = sig
 end
 
 (** Build an asynchronous engine with chunked/unchucked response data treated as
-    raw bytes or UTF *)
+    raw bytes or UTF.
+
+    @raise Invalid_argument
+      if [chunked_response] is [true] and [chunk_size] is not positive. *)
 module Make_client_async (_ : Params) : Cohttp_lwt.S.Client
 
 (** Build a synchronous engine with chunked/unchucked response data treated as
-    raw bytes or UTF *)
+    raw bytes or UTF.
+
+    @raise Invalid_argument
+      if [chunked_response] is [true] and [chunk_size] is not positive. *)
 module Make_client_sync (_ : Params) : Cohttp_lwt.S.Client
 
 module Client : Cohttp_lwt.S.Client

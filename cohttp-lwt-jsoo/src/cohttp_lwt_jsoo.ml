@@ -65,6 +65,10 @@ module Body_builder (P : Params) = struct
 
   module Log = (val Logs.src_log src : Logs.LOG)
 
+  let () =
+    if P.chunked_response && P.chunk_size <= 0 then
+      invalid_arg "Cohttp_lwt_jsoo: chunk_size must be positive"
+
   (* perform the body transfer in chunks from string. *)
   let chunked_body_str text =
     let body_len = text##.length in
