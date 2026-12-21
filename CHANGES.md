@@ -1,5 +1,60 @@
 ## dev
 
+### API changes
+
+- http: `Http.Private.Parser.parse_request` now returns `Error (Msg _)` for a
+  missing HTTP version, a header line without a colon or a folded header
+  line. Returning `Error Partial` left the connection waiting for more input.
+  The parser also rejects control characters in the method or request target
+  and LF or NUL in header values. (#1156, #1182 @avsm)
+
+- cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
+  works on a header line without a colon. `parse` still stops and
+  returns the headers read so far.  (#1032, #1179 @avsm)
+
+- cohttp: `Cookie.Set_cookie_hdr.serialize` and
+  `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
+  value, path or domain contains `;`, CR, LF or NUL. These characters could
+  introduce extra cookie attributes or header lines. (#1183 @avsm)
+
+- cohttp: `Response.read` returns `` `Invalid `` if the status code
+  is not three decimal digits or a header line has no colon. Previously,
+  a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and
+  a missing colon caused subsequent headers to be read as the body.
+  (#1032, #1174, #1179 @avsm)
+
+- cohttp: `read_body_chunk` raises `Failure` on an invalid chunk size,
+  missing CRLF after chunk data or end of input before the last chunk.
+  Previously it returned `Done`, making a truncated body look complete.
+  Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
+
+- cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
+  now fail with `Failure` on malformed or truncated chunked requests,
+  including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
+
+- cohttp-lwt: when the server closes a connection before answering a
+  request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
+  PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,
+  fail with `Failure` because the server may have processed the request.
+  `Connection_cache` no longer retries these requests. (#1159, #1186 @avsm)
+
+- cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
+  `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
+  or negative. Such clients used to loop forever on non-empty response
+  bodies. (#1178 @avsm)
+
+- cohttp-async: the internal `Client.read_response` now resolves to
+  `(response, pipe, finished)` instead of `(response, pipe)`. The internal
+  `Server.read_body` now returns `(body, finished)` instead of `body`.
+  The public client and server signatures are unchanged. (#1184 @avsm)
+
+- cohttp-async: `Cohttp_async.Body.Private.pipe_of_body_with_finished` returns
+  `(pipe, finished)`. The `finished` value is a `unit Deferred.t` that resolves
+  when the reader has consumed the whole body, even if the consumer closed
+  the pipe early. `pipe_of_body` still returns just the pipe. (#1184 @avsm)
+
+### Other fixes
+
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
   and the writer of the connection no longer raises EPIPE or ECONNRESET to its
@@ -64,10 +119,6 @@
   `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
   fall back to `Content-Length` or to an unknown length (@avsm)
 
-- cohttp: reading a response whose status code is not three decimal digits,
-  such as `HTTP/1.1 BAD`, returns `` `Invalid `` instead of raising
-  `Failure "int_of_string"`. (@avsm)
-
 - cohttp-bench: the `lwt_unix_server` and `async_server` benchmarks listen
   on the loopback interface only, like `eio_server` and
   `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
@@ -81,34 +132,6 @@
   opened. If the file grew while it was being sent, the extra bytes used to
   be sent too which corrupted subsequent responses. (@avsm)
 
-- cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
-  `Invalid_argument` when `chunked_response` is `true` and `chunk_size` is not
-  positive. Such a client used to loop forever on any non-empty response body.
-  (@avsm)
-
-- cohttp: `Response.read` returns `` `Invalid `` when a header line has no
-  colon. It used to stop reading headers at that line, so the remaining
-  header lines were read as the body. `Header_io.parse` keeps its behaviour,
-  and the new `Header_io.read` reports the error. (#1032 @avsm)
-
-- cohttp: the chunked body reader raises `Failure` when a chunk size is
-  invalid, when chunk data is not followed by CRLF, or when the input ends
-  before the last chunk. It used to end the body as if it were complete, so a
-  truncated body looked whole and a server read the rest of the stream as the
-  next request. Later reads of the same body raise too. (#849 @avsm)
-
-- http: the request parser rejects a method or request-target that contains
-  a control character, such as CR, LF or HTAB, and a field value that
-  contains LF or NUL. These used to be accepted and re-emitted unchanged by
-  the serialisers. A request line without a version, a field line without a
-  colon and an obs-fold continuation line are now errors instead of a
-  request for more input, which left the connection waiting. (#1156 @avsm)
-
-- cohttp: `Cookie.Set_cookie_hdr.serialize` and `Cookie.Cookie_hdr.serialize`
-  raise `Invalid_argument` when a cookie name, value, path or domain contains
-  `;`, CR, LF or NUL. These were copied into the header unchanged, so a value
-  could add cookie attributes or, with CR LF, new header lines. (@avsm)
-
 - cohttp-async: a server that keeps a connection alive now waits until the
   body of a request has been read before reading the next request, even when
   the handler closed the body pipe early. The next request used to be read
@@ -118,17 +141,8 @@
 
 - cohttp-server-lwt-unix: a chunked request body is now read to its end.
   The server used to stop after the first chunk, or after any partial read
-  of a chunk, and parse the rest of the body as the next request. A
-  malformed or truncated chunked body, including a chunk size outside the
-  RFC 9112 grammar, now makes `Context.read_body` and
-  `Context.discard_body` fail and closes the connection instead of ending
-  the body silently. Trailer fields are read and discarded. (@avsm)
-
-- cohttp-lwt: when the server closes a connection before answering requests
-  already sent on it, only requests with an idempotent method (GET, HEAD,
-  OPTIONS, TRACE, PUT, DELETE) fail with `Connection.Retry`. Others, such as
-  POST, fail with `Failure`, since the server may have processed them.
-  `Connection_cache` used to send them again, up to `retry` times. (#1159 @avsm)
+  of a chunk, and parse the rest of the body as the next request.
+  Trailer fields are read and discarded. (#1185 @avsm)
 
 ## v6.3.0 (2026-08-20)
 
