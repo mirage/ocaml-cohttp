@@ -55,6 +55,10 @@
   a negative length. Both are now treated as a missing `Content-Range`.
   (@avsm)
 
+- http: `Header.get_content_range` handles Content-Length values that are
+  not a sequence of decimal digits.  Values with a sign, an underscore or
+  a radix prefix such as `0x10` are no longer read as numbers. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

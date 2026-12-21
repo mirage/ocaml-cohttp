@@ -291,7 +291,14 @@ module Header = struct
      number of bytes we attempt to read *)
   let get_content_range headers =
     match get headers "content-length" with
-    | Some clen -> Int64.of_string_opt clen
+    | Some clen ->
+        (* Content-Length = 1*DIGIT. [Int64.of_string_opt] alone would also
+           accept a sign, an underscore or a radix prefix. *)
+        let rec all_digits i =
+          i = String.length clen
+          || match clen.[i] with '0' .. '9' -> all_digits (i + 1) | _ -> false
+        in
+        if clen <> "" && all_digits 0 then Int64.of_string_opt clen else None
     | None -> (
         match get headers "content-range" with
         | Some range_s -> (

@@ -358,6 +358,18 @@ let content_range_tests () =
   aeio "overflow" None (crange "bytes 0-1/99999999999999999999");
   aeio "end before start" None (crange "bytes 5-1/10")
 
+let content_length_tests () =
+  let clen v = H.get_content_range (H.of_list [ ("content-length", v) ]) in
+  let aeio = Alcotest.(check (option int64)) in
+  aeio "digits" (Some 123L) (clen "123");
+  aeio "zero" (Some 0L) (clen "0");
+  aeio "negative" None (clen "-5");
+  aeio "plus sign" None (clen "+5");
+  aeio "hexadecimal" None (clen "0x10");
+  aeio "underscore" None (clen "1_0");
+  aeio "empty" None (clen "");
+  aeio "overflow" None (clen "99999999999999999999")
+
 let large_header () =
   let sz = 1024 * 1024 * 100 in
   let h = H.init () in
@@ -393,6 +405,7 @@ let tests =
       ("many headers", `Slow, many_headers);
       ("transfer encoding is in correct order", `Quick, transfer_encoding_tests);
       ("malformed content-range", `Quick, content_range_tests);
+      ("content-length is 1*DIGIT", `Quick, content_length_tests);
     ]
     @
     if Sys.word_size = 64 then [ ("large header", `Slow, large_header) ] else []
