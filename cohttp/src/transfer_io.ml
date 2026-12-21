@@ -37,20 +37,31 @@ module Make (IO : S.IO) = struct
       | None | Some "" -> return Done
       | Some _trailer -> junk_until_empty_line ic
 
+    (* A malformed or truncated chunked body is an error rather than the end
+       of the body, so that the rest of the stream is not read as the next
+       message. [remaining] becomes negative so that later reads fail too. *)
+    let fail ~remaining msg =
+      remaining := -1L;
+      failwith ("Malformed chunked body: " ^ msg)
+
     let read ~remaining ic () =
       (* read between 0 and 32Kbytes of a chunk *)
       let read_chunk_fragment () =
         read_chunk ic !remaining >>= fun chunk ->
         remaining := remaining_length chunk !remaining;
         (if !remaining = 0L (* End_of_chunk *) then read_line ic
-           (* Junk the CRLF at end of chunk *)
-         else return None)
-        >>= fun _ -> return chunk
+           (* The CRLF at end of chunk *)
+         else return (Some ""))
+        >>= function
+        | Some "" -> return chunk
+        | Some _ -> fail ~remaining "no CRLF after chunk data"
+        | None -> fail ~remaining "unexpected end of input"
       in
-      if !remaining = 0L then
+      if !remaining < 0L then fail ~remaining "earlier error"
+      else if !remaining = 0L then
         (* Beginning of a chunk: read chunk size, read up to 32K bytes *)
         read_line ic >>= function
-        | None -> return Done
+        | None -> fail ~remaining "unexpected end of input"
         | Some chunk_size_hex -> (
             match
               Http.Private.Parser.parse_chunk_length (chunk_size_hex ^ "\r\n")
@@ -58,19 +69,19 @@ module Make (IO : S.IO) = struct
             | Error Partial ->
                 assert false
                 (* this branch will never be reached here since we feed the full line *)
-            | Error (Msg _) -> return Done
+            | Error (Msg msg) -> fail ~remaining msg
             | Ok (0L, _consumed) ->
                 (* TODO: Trailer header support *)
                 junk_until_empty_line ic
             | Ok (count, _consumed) -> (
                 remaining := count;
                 read_chunk_fragment () >>= function
-                | "" -> return Done (* 0 bytes read means EOF *)
+                | "" -> fail ~remaining "unexpected end of input"
                 | buf -> return (Chunk buf)))
       else
         (* Middle of a chunk, read up to 32K bytes *)
         read_chunk_fragment () >>= function
-        | "" -> return Done (* 0 bytes read means EOF *)
+        | "" -> fail ~remaining "unexpected end of input"
         | buf -> return (Chunk buf)
 
     let write oc buf =

@@ -380,6 +380,45 @@ let useless_null_content_length_header () =
     "null content-length header are not sent for bodyless methods" expected
     (Buffer.to_string output)
 
+let chunked_body_reader body =
+  let ic = Buffer.create 1024 in
+  let () =
+    Test_io.write ic
+      ("POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n" ^ body)
+  in
+  match Request.read ic with
+  | `Ok req -> Request.make_body_reader req ic
+  | _ -> Alcotest.fail "request"
+
+let read_chunks reader =
+  let rec loop acc =
+    match Request.read_body_chunk reader with
+    | Transfer.Done -> List.rev acc
+    | Chunk c | Final_chunk c -> loop (c :: acc)
+  in
+  loop []
+
+let check_malformed name body =
+  let reader = chunked_body_reader body in
+  let raises () =
+    match read_chunks reader with
+    | _ -> Alcotest.failf "%s: expected Failure" name
+    | exception Failure _ -> ()
+  in
+  raises ();
+  (* The error is not forgotten by a second read. *)
+  raises ()
+
+let chunked_body_valid () =
+  let reader = chunked_body_reader "5\r\nhello\r\n0\r\n\r\n" in
+  Alcotest.(check (list string)) "chunks" [ "hello" ] (read_chunks reader)
+
+let chunked_body_malformed () =
+  check_malformed "invalid chunk size" "zz\r\nGET /smuggled HTTP/1.1\r\n\r\n";
+  check_malformed "no CRLF after chunk data" "5\r\nhelloXX\r\n0\r\n\r\n";
+  check_malformed "end of input in chunk data" "a\r\nhello";
+  check_malformed "end of input before last chunk" "5\r\nhello\r\n"
+
 let () =
   Alcotest.run "test_request"
     [
@@ -444,5 +483,10 @@ let () =
             parse_request_uri_host_traversal );
           ("uri round-trip", `Quick, uri_round_trip);
         ] );
-      ("Body", [ ("read after end", `Quick, read_body_after_end) ]);
+      ( "Body",
+        [
+          ("read after end", `Quick, read_body_after_end);
+          ("chunked", `Quick, chunked_body_valid);
+          ("malformed chunked", `Quick, chunked_body_malformed);
+        ] );
     ]
