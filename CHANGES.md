@@ -104,6 +104,11 @@
   colon and an obs-fold continuation line are now errors instead of a
   request for more input, which left the connection waiting. (#1156 @avsm)
 
+- cohttp: `Cookie.Set_cookie_hdr.serialize` and `Cookie.Cookie_hdr.serialize`
+  raise `Invalid_argument` when a cookie name, value, path or domain contains
+  `;`, CR, LF or NUL. These were copied into the header unchanged, so a value
+  could add cookie attributes or, with CR LF, new header lines. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

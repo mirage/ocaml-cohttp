@@ -20,6 +20,19 @@ open Sexplib0.Sexp_conv
 type expiration = [ `Session | `Max_age of int64 ] [@@deriving sexp]
 type cookie = string * string [@@deriving sexp]
 
+(* A ';' would start a new attribute, and CR, LF and NUL are not allowed in
+   a header field value (RFC 9110, section 5.5). *)
+let check_octets what s =
+  String.iter
+    (function
+      | ';' | '\r' | '\n' | '\000' ->
+          invalid_arg
+            (Printf.sprintf "Cookie: invalid character in %s %S" what s)
+      | _ -> ())
+    s
+
+let check_option what = function None -> () | Some s -> check_octets what s
+
 module Set_cookie_hdr = struct
   type t = {
     cookie : cookie;
@@ -46,6 +59,8 @@ module Set_cookie_hdr = struct
   (* TODO: deprecated by RFC 6265 and almost certainly buggy without
      reference to cookie field *)
   let serialize_1_1 c =
+    check_option "path" c.path;
+    check_option "domain" c.domain;
     let attrs = [ "Version=1" ] in
     let attrs = if c.secure then "Secure" :: attrs else attrs in
     let attrs =
@@ -62,6 +77,10 @@ module Set_cookie_hdr = struct
     ("Set-Cookie2", String.concat "; " attrs)
 
   let serialize_1_0 c =
+    check_octets "name" (fst c.cookie);
+    check_octets "value" (snd c.cookie);
+    check_option "path" c.path;
+    check_option "domain" c.domain;
     let attrs = if c.http_only then [ "httponly" ] else [] in
     let attrs = if c.secure then "secure" :: attrs else attrs in
     let attrs =
@@ -178,5 +197,10 @@ module Cookie_hdr = struct
       (Header.get_multi hdr "cookie")
 
   let serialize cookies =
+    List.iter
+      (fun (k, v) ->
+        check_octets "name" k;
+        check_octets "value" v)
+      cookies;
     ("cookie", String.concat "; " (List.map (fun (k, v) -> k ^ "=" ^ v) cookies))
 end
