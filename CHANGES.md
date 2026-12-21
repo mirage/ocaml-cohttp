@@ -42,6 +42,9 @@
   returned the parts of a quoted string that contains an escaped quote in
   reverse order. (@avsm)
 
+- http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
+  line. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when

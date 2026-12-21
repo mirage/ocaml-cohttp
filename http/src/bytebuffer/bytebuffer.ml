@@ -114,7 +114,7 @@ struct
       | `Ok ->
           let len = Buffer.length buf in
           if len = 0 then None
-          else if len >= 2 && Buffer.nth buf (len - 1) = '\r' then
+          else if Buffer.nth buf (len - 1) = '\r' then
             Some (Buffer.sub buf 0 (len - 1))
           else None
     else
