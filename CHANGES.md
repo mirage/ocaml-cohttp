@@ -76,6 +76,11 @@
   or `103 Early Hints`, and waits for the final response to the request.
   `101 Switching Protocols` is still returned as the response. (@avsm)
 
+- cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
+  `Content-Length` it announced, which is the size of the file when it was
+  opened. If the file grew while it was being sent, the extra bytes used to
+  be sent too which corrupted subsequent responses. (@avsm)
+
 ## v6.3.0 (2026-08-20)
 
 - cohttp: `Cohttp.Path.resolve_local_file` no longer escapes the docroot when
