@@ -20,12 +20,13 @@ libraries:
   the GitHub bindings to JavaScript and still run efficiently.
 * `Cohttp_curl` uses `libcurl`, via `ocurl`, as backend. It also comes
   with lwt (`Cohttp_curl_lwt`) and async backends (`Cohttp_curl_async`).
-* `Cohttp_eio` uses `eio` to leverage new features from multicore ocaml 5.0.
+* `Cohttp_eio` provides a direct-style HTTP/1.1 client and server for Eio.
+  The server can handle connections across multiple OCaml domains.
 * `Cohttp_server_lwt_unix` uses lwt to implement a more efficient web server
   with a minimal interface.
 
-You can implement other targets using the parser very easily. Look at the `IO`
-signature in `lib/s.mli` and implement that in the desired backend.
+To use the parser with another backend, implement the
+[`Cohttp.S.IO` module type](cohttp/src/s.ml).
 
 You can find help from cohttp users and maintainers at the
 [discuss.ocaml.org](https://discuss.ocaml.org) forum or on the
@@ -114,8 +115,9 @@ by default. For `Cohttp_lwt_unix` users can use [ocaml-tls](https://github.com/m
 
 Consult the following modules for reference:
 
-* [Cohttp_lwt.Client](https://github.com/mirage/ocaml-cohttp/blob/master/cohttp-lwt/src/s.ml)
-* [Cohttp_async.Client](https://github.com/mirage/ocaml-cohttp/blob/master/cohttp-async/src/client.mli)
+* [Cohttp_lwt.S.Client](cohttp-lwt/src/s.ml)
+* [Cohttp_async.Client](cohttp-async/src/client.mli)
+* [Cohttp_eio.Client](cohttp-eio/src/client.mli)
 
 The full documentation for the latest published version of the library is
 available on the [repository github pages](https://mirage.github.io/ocaml-cohttp/).

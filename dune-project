@@ -33,7 +33,7 @@
  (name cohttp)
  (synopsis "An OCaml library for HTTP clients and servers")
  (description
-  "Cohttp is an OCaml library for creating HTTP daemons. It has a portable\nHTTP parser, and implementations using various asynchronous programming\nlibraries.\n\nSee the cohttp-async, cohttp-lwt, cohttp-lwt-unix, cohttp-lwt-jsoo and\ncohttp-mirage libraries for concrete implementations for particular\ntargets.\n\nYou can implement other targets using the parser very easily. Look at the `IO`\nsignature in `lib/s.mli` and implement that in the desired backend.\n\nYou can activate some runtime debugging by setting `COHTTP_DEBUG` to any\nvalue, and all requests and responses will be written to stderr.  Further\ndebugging of the connection layer can be obtained by setting `CONDUIT_DEBUG`\nto any value.\n")
+  "Cohttp provides a portable HTTP parser and a common interface for HTTP\nclients and servers.\n\nBackend packages include cohttp-async, cohttp-eio, cohttp-lwt,\ncohttp-lwt-unix, cohttp-lwt-jsoo and cohttp-mirage.\n\nTo use the parser with another backend, implement the `Cohttp.S.IO` module\ntype defined in `cohttp/src/s.ml`.\n\nYou can activate some runtime debugging by setting `COHTTP_DEBUG` to any\nvalue, and all requests and responses will be written to stderr.  Further\ndebugging of the connection layer can be obtained by setting `CONDUIT_DEBUG`\nto any value.\n")
  (depends
   (http
    (= :version))
@@ -395,9 +395,9 @@
 
 (package
  (name cohttp-eio)
- (synopsis "CoHTTP implementation with eio backend")
+ (synopsis "HTTP/1.1 client and server for Eio")
  (description
-  "A CoHTTP server and client implementation based on `eio` library. `cohttp-eio`features a multicore capable HTTP 1.1 server. The library promotes and is built with direct style of coding as opposed to a monadic.")
+  "Cohttp's Eio backend provides a direct-style API for HTTP/1.1 clients and\nservers on OCaml 5. The server can handle connections across multiple\ndomains using the `additional_domains` argument to `Cohttp_eio.Server.run`.\n")
  (depends
   (alcotest (and :with-test (>= 1.7.0)))
   base-domains
