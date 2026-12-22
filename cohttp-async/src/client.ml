@@ -54,13 +54,14 @@ let read_response ic =
       | `Yes | `Unknown ->
           (* Build a response pipe for the body *)
           let reader = Io.Response.make_body_reader res ic in
-          let pipe =
-            Body.Private.pipe_of_body Io.Response.read_body_chunk reader
+          let pipe, finished =
+            Body.Private.pipe_of_body_with_finished Io.Response.read_body_chunk
+              reader
           in
-          (res, pipe)
+          (res, pipe, finished)
       | `No ->
           let pipe = Pipe.of_list [] in
-          (res, pipe))
+          (res, pipe, Deferred.unit))
 
 let request ?interrupt ?ssl_config ?uri ?(body = `Empty) req =
   (* Connect to the remote side *)
@@ -72,7 +73,7 @@ let request ?interrupt ?ssl_config ?uri ?(body = `Empty) req =
           Body.Private.write_body Io.Request.write_body body writer)
         req oc
       >>= fun () ->
-      read_response ic >>| fun (resp, body) ->
+      read_response ic >>| fun (resp, body, _) ->
       don't_wait_for
         ( Pipe.closed body >>= fun () ->
           Deferred.all_unit [ Input_channel.close ic; Writer.close oc ] );
@@ -116,10 +117,11 @@ module Connection = struct
             Body.Private.write_body Io.Request.write_body body writer)
           req oc
         >>= fun () ->
-        read_response ic >>= fun (resp, body) ->
+        read_response ic >>= fun (resp, body, finished) ->
         Ivar.fill_exn res (resp, `Pipe body);
-        (* block starting any more requests until the consumer has finished reading this request *)
-        Pipe.closed body)
+        (* block starting any more requests until the consumer has finished
+           reading this request and the body reader is done with [ic] *)
+        Pipe.closed body >>= fun () -> finished)
     |> don't_wait_for;
     Ivar.read res
 end

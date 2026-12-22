@@ -31,4 +31,18 @@ let () =
             [| Js.Unsafe.inject status; Js.Unsafe.inject @@ Js.string body |]
         in
         promise_of_lwt f
+
+      method chunkSizeRejected chunk_size =
+        let module P = struct
+          let chunked_response = true
+          let chunk_size = chunk_size
+          let convert_body_string = Js.to_bytestring
+          let with_credentials = false
+        end in
+        match
+          let module _ = Cohttp_lwt_jsoo.Make_client_async (P) in
+          ()
+        with
+        | () -> Js._false
+        | exception Invalid_argument _ -> Js._true
     end

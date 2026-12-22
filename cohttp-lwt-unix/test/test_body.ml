@@ -26,8 +26,30 @@ let test_stream_empty_strings () =
   Body.is_empty (`Stream (Lwt_stream.of_list [ ""; ""; "" ])) >|= fun res ->
   assert_equal true res
 
+let test_respond_file_growing () =
+  (* The body of [respond_file] stops at the length announced in its
+     Content-Length, even if the file grows while it is being sent. *)
+  let fname = Filename.temp_file "cohttp" "respond_file" in
+  Lwt.finalize
+    (fun () ->
+      Lwt_io.with_file ~mode:Lwt_io.Output fname (fun oc ->
+          Lwt_io.write oc "0123456789")
+      >>= fun () ->
+      Cohttp_lwt_unix.Server.respond_file ~fname () >>= fun (resp, body) ->
+      assert_equal ~printer:Cohttp.Transfer.string_of_encoding
+        (Cohttp.Transfer.Fixed 10L)
+        (Cohttp.Response.encoding resp);
+      Lwt_io.with_file ~flags:[ Unix.O_WRONLY; Unix.O_APPEND ]
+        ~mode:Lwt_io.Output fname (fun oc ->
+          Lwt_io.write oc "HTTP/1.1 200 OK\r\n")
+      >>= fun () ->
+      Body.to_string body >|= fun body ->
+      assert_equal ~printer:(fun x -> x) "0123456789" body)
+    (fun () -> Lwt_unix.unlink fname)
+
 let tests =
   [
+    ("respond_file stops at Content-Length", test_respond_file_growing);
     ("Empty stream", test_empty_body);
     ("Non empty stream", test_non_empty_stream);
     ("Stream with leading empty strings", test_stream_with_leading_empty_strings);

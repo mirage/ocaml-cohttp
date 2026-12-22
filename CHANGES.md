@@ -1,5 +1,82 @@
 ## dev
 
+### Build requirements
+
+- All packages now require Dune 3.23 or later. (@avsm)
+- cohttp-eio and cohttp-bench now require Eio 1.4 or later. (#1157 @talex5)
+
+### API changes
+
+- `Cohttp_eio.Server.handle_connection` serves HTTP requests on an already
+  connected socket. Applications can supply their own accept loop, and tests
+  can use a socket pair without opening a listening port. (#961, #1166 @talex5)
+
+- `Http.Request.has_body` and `Cohttp.Request.has_body` now use the framing
+  headers regardless of the HTTP method. Both return
+  `` `Yes `` for GET and HEAD requests with a positive `Content-Length` or
+  chunked encoding. With no framing headers, they return `` `No `` even for
+  methods such as POST that used to return `` `Unknown ``. (#1152 @thevilledev)
+
+- http: `Http.Private.Parser.parse_request` now returns `Error (Msg _)` for a
+  missing HTTP version, a header line without a colon or a folded header
+  line. Returning `Error Partial` left the connection waiting for more input.
+  The parser also rejects control characters in the method or request target
+  and LF or NUL in header values. (#1156, #1182 @avsm)
+
+- cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
+  returns `` `Invalid reason `` on a header line without a colon. `parse`
+  still stops there and returns the headers read so far. (#1032, #1179 @avsm)
+
+- cohttp: `Cookie.Set_cookie_hdr.serialize` and
+  `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
+  value, path or domain contains `;`, CR, LF or NUL. These characters could
+  introduce extra cookie attributes or header lines. (#1183 @avsm)
+
+- cohttp: `Response.read` returns `` `Invalid `` if the status code
+  is not three decimal digits or a header line has no colon. Previously,
+  a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and
+  a missing colon caused subsequent headers to be read as the body.
+  (#1032, #1174, #1179 @avsm)
+
+- cohttp: `read_body_chunk` raises `Failure` on an invalid chunk size,
+  missing CRLF after chunk data or end of input before the last chunk.
+  Previously it returned `Done`, making a truncated body look complete.
+  Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
+
+- cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
+  now fail with `Failure` on malformed or truncated chunked requests,
+  including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
+
+- cohttp-lwt: when the server closes a connection before answering a
+  request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
+  PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,
+  fail with `Failure` because the server may have processed the request.
+  `Connection_cache` no longer retries these requests. (#1159, #1186 @avsm)
+
+- cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
+  `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
+  or negative. Such clients used to loop forever on non-empty response
+  bodies. (#1178 @avsm)
+
+- cohttp-async: the internal `Client.read_response` now resolves to
+  `(response, pipe, finished)` instead of `(response, pipe)`. The internal
+  `Server.read_body` now returns `(body, finished)` instead of `body`.
+  The public client and server signatures are unchanged. (#1184 @avsm)
+
+- cohttp-async: `Cohttp_async.Body.Private.pipe_of_body_with_finished` returns
+  `(pipe, finished)`. The `finished` value is a `unit Deferred.t` that resolves
+  when the reader has consumed the whole body, even if the consumer closed
+  the pipe early. `pipe_of_body` still returns just the pipe. (#1184 @avsm)
+
+### Other fixes
+
+- cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
+  and 0.10.1. (#1164 @balat @talex5)
+
+- The Nix flake now provides the Lwt command-line tools in
+  `cohttp-lwt-unix-bin`. Users of `cohttp-lwt-unix` no longer pull in
+  `cmdliner`, and `http` only needs `ppx_expect` for its tests. (@avsm)
+
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
   and the writer of the connection no longer raises EPIPE or ECONNRESET to its
@@ -36,6 +113,58 @@
 - cohttp-eio: discard unread request bodies before reading the next request,
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
+
+- cohttp: the Accept header lexer builds a quoted string in linear time.
+  It used to take time quadratic in the number of escaped quotes, and also
+  returned the parts of a quoted string that contains an escaped quote in
+  reverse order. (@avsm)
+
+- http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
+  line. (@avsm)
+
+- cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
+  `;` only (RFC 6265). A comma in a cookie value used to start a new
+  attribute, so `id=a,secure` could set the `Secure` flag. (#1170 @avsm)
+
+- http: `Header.get_content_range` and `Header.get_transfer_encoding` no
+  longer raise `End_of_file` on a truncated `Content-Range` value such as
+  `bytes 0-1/`, and ignore a range whose end is before its start, which gave
+  a negative length. Both are now treated as a missing `Content-Range`.
+  (@avsm)
+
+- http: `Header.get_content_range` handles Content-Length values that are
+  not a sequence of decimal digits.  Values with a sign, an underscore or
+  a radix prefix such as `0x10` are no longer read as numbers. (@avsm)
+
+- http: `Header.get_transfer_encoding` treats a body as chunked when
+  `chunked` is the final transfer coding.
+  `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
+  fall back to `Content-Length` or to an unknown length (@avsm)
+
+- cohttp-bench: the `lwt_unix_server` and `async_server` benchmarks listen
+  on the loopback interface only, like `eio_server` and
+  `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
+
+- cohttp-lwt: the client skips interim 1xx responses, such as `100 Continue`
+  or `103 Early Hints`, and waits for the final response to the request.
+  `101 Switching Protocols` is still returned as the response. (@avsm)
+
+- cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
+  `Content-Length` it announced, which is the size of the file when it was
+  opened. If the file grew while it was being sent, the extra bytes used to
+  be sent too which corrupted subsequent responses. (@avsm)
+
+- cohttp-async: a server that keeps a connection alive now waits until the
+  body of a request has been read before reading the next request, even when
+  the handler closed the body pipe early. The next request used to be read
+  while the body was still being read from the same connection, which failed
+  the connection. `Client.Connection.request` (and so `Client.callv`) waits
+  in the same way before it reads the next response. (@avsm)
+
+- cohttp-server-lwt-unix: a chunked request body is now read to its end.
+  The server used to stop after the first chunk, or after any partial read
+  of a chunk, and parse the rest of the body as the next request.
+  Trailer fields are read and discarded. (#1185 @avsm)
 
 ## v6.3.0 (2026-08-20)
 

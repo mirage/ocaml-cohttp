@@ -285,20 +285,27 @@ module Header = struct
             (start, fini, total))
       in
       Some (start, fini, total)
-    with Scanf.Scan_failure _ -> None
+    with Scanf.Scan_failure _ | Failure _ | End_of_file -> None
 
   (* If we see a "Content-Range" header, than we should limit the
      number of bytes we attempt to read *)
   let get_content_range headers =
     match get headers "content-length" with
-    | Some clen -> Int64.of_string_opt clen
+    | Some clen ->
+        (* Content-Length = 1*DIGIT. [Int64.of_string_opt] alone would also
+           accept a sign, an underscore or a radix prefix. *)
+        let rec all_digits i =
+          i = String.length clen
+          || match clen.[i] with '0' .. '9' -> all_digits (i + 1) | _ -> false
+        in
+        if clen <> "" && all_digits 0 then Int64.of_string_opt clen else None
     | None -> (
         match get headers "content-range" with
         | Some range_s -> (
             match parse_content_range range_s with
             | Some (start, fini, total) ->
                 (* some sanity checking before we act on these values *)
-                if fini < total && start <= total && 0L <= start && 0L <= total
+                if fini < total && start <= fini && 0L <= start && 0L <= total
                 then
                   let num_bytes_to_read = Int64.add (Int64.sub fini start) 1L in
                   Some num_bytes_to_read
@@ -309,14 +316,21 @@ module Header = struct
   let get_connection_close headers =
     match get headers "connection" with Some "close" -> true | _ -> false
 
+  (* The body is chunked when chunked is the final transfer coding. Codings
+     are case-insensitive and the list may contain empty elements. *)
+  let is_chunked te =
+    let codings = List.map String.trim (String.split_on_char ',' te) in
+    match List.rev (List.filter (fun c -> c <> "") codings) with
+    | last :: _ -> caseless_equal last "chunked"
+    | [] -> false
+
   (* Parse the transfer-encoding and content-length headers to
    * determine how to decode a body *)
   let get_transfer_encoding headers =
-    (* It should actually be [get] as the interesting value is actually the last.*)
     match
       get_multi_concat ~list_value_only:true headers "transfer-encoding"
     with
-    | Some "chunked" -> Transfer.Chunked
+    | Some te when is_chunked te -> Transfer.Chunked
     | Some _ | None -> (
         match get_content_range headers with
         | Some len -> Transfer.Fixed len
@@ -999,13 +1013,25 @@ module Parser = struct
   (* token = 1*tchar tchar = "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." / "^"
      / "_" / "`" / "|" / "~" / DIGIT / ALPHA ; any VCHAR, except delimiters *)
 
+  let[@inline always] is_ctl c = c < ' ' || c = '\127'
+
+  (* The method and the request-target end at SP and contain no control
+     character, so CR, LF and HTAB end the request line with an error. *)
   let token source =
-    let pos = Source.index source ' ' in
-    if pos = -1 then raise_notrace Partial
-    else
-      let res = Source.to_string source ~pos:0 ~len:pos in
-      Source.advance source (pos + 1);
-      res
+    let len = Source.length source in
+    let rec find_space i =
+      if i = len then raise_notrace Partial
+      else
+        let c = Source.get_unsafe source i in
+        if c = ' ' then i
+        else if is_ctl c then
+          raise_notrace (Msg "Invalid character in request line")
+        else find_space (i + 1)
+    in
+    let pos = find_space 0 in
+    let res = Source.to_string source ~pos:0 ~len:pos in
+    Source.advance source (pos + 1);
+    res
 
   let meth source =
     let token = token source in
@@ -1024,7 +1050,10 @@ module Parser = struct
 
   let header source =
     let pos = Source.index source ':' in
-    if pos = -1 then raise_notrace Partial
+    if pos = -1 then
+      if Source.index source '\r' = -1 && Source.index source '\n' = -1 then
+        raise_notrace Partial
+      else raise_notrace (Msg "Invalid header: Missing colon")
     else if pos = 0 then raise_notrace (Msg "Invalid header: Empty header key")
     else if Source.for_all_is_tchar source ~pos:0 ~len:pos then (
       let key = Source.to_string source ~pos:0 ~len:pos in
@@ -1035,7 +1064,12 @@ module Parser = struct
         Source.advance_unsafe source 1
       done;
       let pos = Source.index source '\r' in
-      if pos = -1 then raise_notrace Partial
+      let lf = Source.index source '\n' in
+      if lf <> -1 && (pos = -1 || lf < pos) then
+        raise_notrace (Msg "Invalid header value")
+      else if pos = -1 then raise_notrace Partial
+      else if Source.index_rec source '\000' 0 pos <> -1 then
+        raise_notrace (Msg "Invalid header value")
       else
         let v = Source.to_string_trim source ~pos:0 ~len:pos in
         Source.advance_unsafe source pos;

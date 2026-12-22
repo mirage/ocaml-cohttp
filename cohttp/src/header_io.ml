@@ -25,17 +25,23 @@ module Make (IO : S.IO) = struct
   open IO
   module Transfer_IO = Transfer_io.Make (IO)
 
+  (* consume also trailing "^\r\n$" line *)
+  let rec parse_headers ic headers =
+    read_line ic >>= function
+    | Some "" | None -> return (Ok headers)
+    | Some line -> (
+        match split_header line with
+        | [ hd; tl ] -> parse_headers ic (Header.add headers hd tl)
+        | _ -> return (Error (headers, line)))
+
   let parse ic =
-    (* consume also trailing "^\r\n$" line *)
-    let rec parse_headers' headers =
-      read_line ic >>= function
-      | Some "" | None -> return headers
-      | Some line -> (
-          match split_header line with
-          | [ hd; tl ] -> parse_headers' (Header.add headers hd tl)
-          | _ -> return headers)
-    in
-    parse_headers' (Header.init ())
+    parse_headers ic (Header.init ()) >>= function
+    | Ok headers | Error (headers, _) -> return headers
+
+  let read ic =
+    parse_headers ic (Header.init ()) >>= function
+    | Ok headers -> return (`Ok headers)
+    | Error (_, line) -> return (`Invalid ("Malformed header line: " ^ line))
 
   let write headers oc = IO.write oc (Header.to_string headers)
 end

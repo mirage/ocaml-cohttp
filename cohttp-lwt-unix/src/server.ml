@@ -24,13 +24,20 @@ let respond_file ?headers ~fname () =
       >>= fun ic ->
       Lwt_io.length ic >>= fun len ->
       let encoding = Http.Transfer.Fixed len in
+      (* Send no more than [len] bytes, even if the file grows. Reading 0
+         bytes returns "", which ends the stream. *)
+      let remaining = ref len in
       let stream =
         Lwt_stream.from (fun () ->
             Lwt.catch
               (fun () ->
+                let count = Int64.(to_int (min !remaining (of_int count))) in
                 Lwt_io.read ~count ic >|= function
                 | "" -> None
-                | buf -> Some buf)
+                | buf ->
+                    remaining :=
+                      Int64.sub !remaining (Int64.of_int (String.length buf));
+                    Some buf)
               (fun exn ->
                 Log.warn (fun m ->
                     m "Error resolving file %s (%s)" fname

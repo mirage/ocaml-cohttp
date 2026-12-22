@@ -2,22 +2,19 @@ Cohttp is designed to be an HTTP implementation that is an "onion", with the
 portable parsing core progressively introducing I/O, and then higher-level
 abstractions for various HTTP operations.  Here's a description of each layer:
 
-- The very first layer (in `lib/`) is a pure OCaml, non-blocking layer that
-  handles simple parts of the HTTP protocol such as parsing requests and
-  responses, various header parsers (e.g. cookies) and codes.
+- [`http/src/`](http/src/) contains the HTTP types and request parser.
+  [`cohttp/src/`](cohttp/src/) adds higher-level operations such as parsing
+  cookies and reading and writing HTTP messages.
 
-- Some layers of HTTP need some notion of I/O, and so there is a set of
-  signatures in `lib/s.mli` that defines some common module types that can be
-  used to build parameterised modules (also known as functors).  The first one
-  used in the `lib/` layer is the IO module type, which defines the minimal
-  collection of functions used by cooperative threading libraries.  The pure HTTP
-  core uses this IO module to capture IO-based operations, such as Transfer_IO
-  (for transfer encoding).
+- The [`Cohttp.S.IO` module type](cohttp/src/s.ml) defines the operations
+  a backend must provide to read and write streams. Functors such as
+  [`Transfer_io.Make`](cohttp/src/transfer_io.ml) use these operations to
+  read and write HTTP bodies.
 
-- There are three implementations that satisfy the IO module in the tree: Lwt,
-  Async and String.  The first two are full cooperative threading libraries,
-  and the latter is used by the js_of_ocaml backend to read/write between
-  Strings.
+- The [Lwt Unix](cohttp-lwt-unix/src/io.ml), [Async](cohttp-async/src/io.ml)
+  and [Eio](cohttp-eio/src/io.ml) backends each implement `Cohttp.S.IO`.
+  The js_of_ocaml backend uses a
+  [string-based implementation](cohttp-lwt/src/string_io.ml).
 
 - Now that IO has been handled, we can send HTTP requests and responses from
   Lwt or Async.  However, at this point some differences appear in the
@@ -26,7 +23,7 @@ abstractions for various HTTP operations.  Here's a description of each layer:
   Lwt_stream -- both quite different).  Therefore, we build backend-specific
   Client and Server modules that use their respective threading libraries in as
   native a style as possible, but still reusing the core HTTP library from
-  `lib/`.  These can be found in `Cohttp_lwt` and `Cohttp_async` respectively.
+  `cohttp/src/`.  These modules live in `Cohttp_lwt` and `Cohttp_async`.
   Dave Scott also wrote an (as yet not merged) POSIX blocking version that they
   use in the XenAPI daemon.
 

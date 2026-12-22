@@ -348,6 +348,48 @@ let transfer_encoding_tests () =
   let sh = H.get_multi_concat h "transfer-encoding" in
   aeso "transfer_encoding_get_is_ordered" (Some "gzip,chunked") sh
 
+let content_range_tests () =
+  let crange v = H.get_content_range (H.of_list [ ("content-range", v) ]) in
+  let aeio = Alcotest.(check (option int64)) in
+  aeio "valid" (Some 101L) (crange "bytes 200-300/1000");
+  aeio "missing total" None (crange "bytes 0-1/");
+  aeio "missing end" None (crange "bytes 0-");
+  aeio "missing range" None (crange "bytes ");
+  aeio "overflow" None (crange "bytes 0-1/99999999999999999999");
+  aeio "end before start" None (crange "bytes 5-1/10")
+
+let content_length_tests () =
+  let clen v = H.get_content_range (H.of_list [ ("content-length", v) ]) in
+  let aeio = Alcotest.(check (option int64)) in
+  aeio "digits" (Some 123L) (clen "123");
+  aeio "zero" (Some 0L) (clen "0");
+  aeio "negative" None (clen "-5");
+  aeio "plus sign" None (clen "+5");
+  aeio "hexadecimal" None (clen "0x10");
+  aeio "underscore" None (clen "1_0");
+  aeio "empty" None (clen "");
+  aeio "overflow" None (clen "99999999999999999999")
+
+let chunked_tests () =
+  let encoding =
+    Alcotest.testable
+      (fun fmt -> function
+        | Http.Transfer.Chunked -> Format.pp_print_string fmt "chunked"
+        | Fixed n -> Format.fprintf fmt "fixed %Ld" n
+        | Unknown -> Format.pp_print_string fmt "unknown")
+      (fun a b -> Http.Transfer.compare_encoding a b = 0)
+  in
+  let te l = H.get_transfer_encoding (H.of_list l) in
+  let check msg expected l = Alcotest.check encoding msg expected (te l) in
+  check "lowercase" Chunked [ ("transfer-encoding", "chunked") ];
+  check "capitalised" Chunked [ ("transfer-encoding", "Chunked") ];
+  check "uppercase" Chunked [ ("transfer-encoding", "CHUNKED") ];
+  check "list" Chunked [ ("transfer-encoding", "gzip, chunked") ];
+  check "empty element" Chunked [ ("transfer-encoding", "chunked ,") ];
+  check "two fields" Chunked
+    [ ("transfer-encoding", "gzip"); ("transfer-encoding", "chunked") ];
+  check "not chunked" Unknown [ ("transfer-encoding", "gzip") ]
+
 let large_header () =
   let sz = 1024 * 1024 * 100 in
   let h = H.init () in
@@ -382,6 +424,9 @@ let tests =
       ("Header.update_all", `Quick, update_all_tests);
       ("many headers", `Slow, many_headers);
       ("transfer encoding is in correct order", `Quick, transfer_encoding_tests);
+      ("malformed content-range", `Quick, content_range_tests);
+      ("content-length is 1*DIGIT", `Quick, content_length_tests);
+      ("chunked transfer coding", `Quick, chunked_tests);
     ]
     @
     if Sys.word_size = 64 then [ ("large header", `Slow, large_header) ] else []

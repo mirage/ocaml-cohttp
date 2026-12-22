@@ -121,6 +121,42 @@ let write_not_modified () =
     "HTTP/1.1 304 Not Modified\r\n\r\n"
     (write_response (Response.make ~status:`Not_modified ()))
 
+let read_status raw =
+  match Response_io.read (String_io.open_in raw) with
+  | `Ok r -> Ok (Code.code_of_status (Response.status r))
+  | `Invalid msg -> Error msg
+  | `Eof -> Error "eof"
+
+let read_status_codes () =
+  let check name expected raw =
+    Alcotest.(check (result int string)) name expected (read_status raw)
+  in
+  check "200" (Ok 200) "HTTP/1.1 200 OK\r\n\r\n";
+  check "unknown code" (Ok 599) "HTTP/1.1 599 Whatever\r\n\r\n";
+  check "no reason phrase" (Ok 204) "HTTP/1.1 204\r\n\r\n";
+  check "letters" (Error "Malformed response status: BAD")
+    "HTTP/1.1 BAD\r\n\r\n";
+  check "negative" (Error "Malformed response status: -20")
+    "HTTP/1.1 -20 OK\r\n\r\n";
+  check "hexadecimal" (Error "Malformed response status: 0xC8")
+    "HTTP/1.1 0xC8 OK\r\n\r\n";
+  check "too long" (Error "Malformed response status: 2000")
+    "HTTP/1.1 2000 OK\r\n\r\n"
+
+let read_malformed_header () =
+  let ic =
+    String_io.open_in
+      "HTTP/1.1 200 OK\r\n\
+       content-length: 0\r\n\
+       malformed\r\n\
+       transfer-encoding: chunked\r\n\
+       \r\n"
+  in
+  match Response_io.read ic with
+  | `Invalid _ -> ()
+  | `Ok _ -> Alcotest.fail "a header line without a colon was accepted"
+  | `Eof -> Alcotest.fail "unexpected end of input"
+
 let () =
   Alcotest.run "test_response"
     [
@@ -144,5 +180,10 @@ let () =
           ("101 Switching Protocols", `Quick, write_switching_protocols);
           ("204 No Content", `Quick, write_no_content);
           ("304 Not Modified", `Quick, write_not_modified);
+        ] );
+      ( "Parsing",
+        [
+          ("status codes", `Quick, read_status_codes);
+          ("malformed header", `Quick, read_malformed_header);
         ] );
     ]

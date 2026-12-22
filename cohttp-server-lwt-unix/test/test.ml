@@ -68,8 +68,115 @@ let client server =
   assert (String.equal body expected_response);
   Lwt_io.shutdown_server server
 
+(* Chunked request bodies are sent as raw bytes, so that malformed bodies and
+   bytes following them reach the server unchanged. *)
+
+let raw_fname = "test-lwt-unix-raw"
+
+let delete_raw_socket () =
+  try Unix.unlink raw_fname with Unix.Unix_error _ -> ()
+
+(* Requests whose body the handler of [raw_server] has read, and the number
+   of attempts to read one that have finished. *)
+let read_bodies = ref []
+let reads_finished = ref 0
+let read_finished = Lwt_condition.create ()
+
+let rec wait_for_read () =
+  if !reads_finished > 0 then Lwt.return_unit
+  else
+    let* () = Lwt_condition.wait read_finished in
+    wait_for_read ()
+
+let raw_server () =
+  delete_raw_socket ();
+  let http_server =
+    let module Context = Cohttp_server_lwt_unix.Context in
+    Cohttp_server_lwt_unix.create
+      ~on_exn:(fun _ -> ())
+      (fun ctx ->
+        let resource = Http.Request.resource (Context.request ctx) in
+        let* body =
+          Lwt.finalize
+            (fun () ->
+              let+ body = Context.read_body ctx in
+              read_bodies := (resource ^ ":" ^ body) :: !read_bodies;
+              body)
+            (fun () ->
+              incr reads_finished;
+              Lwt_condition.broadcast read_finished ();
+              Lwt.return_unit)
+        in
+        Context.respond ctx (Http.Response.make ())
+          (Cohttp_server_lwt_unix.Body.string (resource ^ ":" ^ body)))
+  in
+  Lwt_io.establish_server_with_client_address (Unix.ADDR_UNIX raw_fname)
+    (fun _ conn -> Cohttp_server_lwt_unix.handle_connection http_server conn)
+
+let raw_request input =
+  let fd = Lwt_unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  let* () = Lwt_unix.connect fd (Unix.ADDR_UNIX raw_fname) in
+  let ic = Lwt_io.of_fd ~mode:Lwt_io.input fd in
+  let oc = Lwt_io.of_fd ~mode:Lwt_io.output fd in
+  let* () = Lwt_io.write oc input in
+  let* () = Lwt_io.flush oc in
+  Lwt_unix.shutdown fd Unix.SHUTDOWN_SEND;
+  let* output = Lwt_io.read ic in
+  let+ () = Lwt_unix.close fd in
+  output
+
+let contains s sub =
+  let n = String.length sub in
+  let rec loop i =
+    i + n <= String.length s && (String.sub s i n = sub || loop (i + 1))
+  in
+  loop 0
+
+let chunked_request ?(path = "/echo") body =
+  "POST " ^ path ^ " HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" ^ body
+
+let test_chunked_body () =
+  let large = String.make 10000 'x' in
+  let input =
+    chunked_request
+      (Printf.sprintf "5\r\nhello\r\n%x;ext=1\r\n%s\r\n0\r\nTrailer: t\r\n\r\n"
+         (String.length large) large)
+    ^ "GET /next HTTP/1.1\r\nConnection: close\r\n\r\n"
+  in
+  let+ output = raw_request input in
+  assert (contains output ("/echo:hello" ^ large));
+  assert (contains output "/next:")
+
+let test_invalid_chunked_body () =
+  let smuggled = "GET /smuggled HTTP/1.1\r\nConnection: close\r\n\r\n" in
+  Lwt_list.iter_s
+    (fun body ->
+      read_bodies := [];
+      reads_finished := 0;
+      let* output = raw_request (chunked_request body) in
+      let+ () = wait_for_read () in
+      assert (not (contains output "200 OK"));
+      assert (!read_bodies = []))
+    [
+      "5\r\nhello\r\n" ^ smuggled;
+      "5\r\nhelloXX\r\n0\r\n\r\n" ^ smuggled;
+      "zz\r\nhello\r\n0\r\n\r\n" ^ smuggled;
+      "1_0\r\n0123456789abcdef\r\n0\r\n\r\n" ^ smuggled;
+      "5\r\nhel";
+      "5\r\nhello\r\n";
+      "0\r\n";
+    ]
+
+let raw_tests () =
+  let* server = raw_server () in
+  let* () = test_chunked_body () in
+  let* () = test_invalid_chunked_body () in
+  Lwt_io.shutdown_server server
+
 let () =
   at_exit delete_socket;
+  at_exit delete_raw_socket;
   Lwt_main.run
     (let* server = server () in
-     client server)
+     let* () = client server in
+     raw_tests ())

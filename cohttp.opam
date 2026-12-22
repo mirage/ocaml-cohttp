@@ -2,16 +2,14 @@
 opam-version: "2.0"
 synopsis: "An OCaml library for HTTP clients and servers"
 description: """
-Cohttp is an OCaml library for creating HTTP daemons. It has a portable
-HTTP parser, and implementations using various asynchronous programming
-libraries.
+Cohttp provides a portable HTTP parser and a common interface for HTTP
+clients and servers.
 
-See the cohttp-async, cohttp-lwt, cohttp-lwt-unix, cohttp-lwt-jsoo and
-cohttp-mirage libraries for concrete implementations for particular
-targets.
+Backend packages include cohttp-async, cohttp-eio, cohttp-lwt,
+cohttp-lwt-unix, cohttp-lwt-jsoo and cohttp-mirage.
 
-You can implement other targets using the parser very easily. Look at the `IO`
-signature in `lib/s.mli` and implement that in the desired backend.
+To use the parser with another backend, implement the `Cohttp.S.IO` module
+type defined in `cohttp/src/s.ml`.
 
 You can activate some runtime debugging by setting `COHTTP_DEBUG` to any
 value, and all requests and responses will be written to stderr.  Further
@@ -34,7 +32,7 @@ homepage: "https://github.com/mirage/ocaml-cohttp"
 doc: "https://mirage.github.io/ocaml-cohttp/"
 bug-reports: "https://github.com/mirage/ocaml-cohttp/issues"
 depends: [
-  "dune" {>= "3.8"}
+  "dune" {>= "3.23"}
   "http" {= version}
   "ocaml" {>= "4.08"}
   "re" {>= "1.9.0"}
@@ -51,6 +49,7 @@ depends: [
   "odoc" {with-doc}
 ]
 dev-repo: "git+https://github.com/mirage/ocaml-cohttp.git"
+x-maintenance-intent: ["(latest)"]
 build: [
   ["dune" "subst"] {dev}
   [
@@ -65,4 +64,3 @@ build: [
     "@doc" {with-doc}
   ]
 ]
-x-maintenance-intent: [ "(latest)" ]

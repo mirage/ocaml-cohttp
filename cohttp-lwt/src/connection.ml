@@ -60,12 +60,28 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
 
   let notify connection = Lwt_condition.wait connection.condition
 
-  let queue_fail connection q e =
+  let queue_fail connection queue e =
+    let q =
+      match queue with
+      | `In_flight -> connection.in_flight
+      | `Waiting -> connection.waiting
+    in
+    (* The remote end may have processed requests already in flight. Only
+       idempotent methods can be retried in that case (RFC 9110, 9.2.2). *)
+    let error meth =
+      match (queue, e) with
+      | `In_flight, Retry -> (
+          match meth with
+          | `GET | `HEAD | `OPTIONS | `TRACE | `PUT | `DELETE -> Retry
+          | `POST | `PATCH | `CONNECT | `Other _ ->
+              Failure "Cohttp_lwt failed to read response: connection closed")
+      | _ -> e
+    in
     (* A call stays in [in_flight] once its promise is resolved: when writing
        its request failed, or while the body of its response is read. *)
     Queue.iter
-      (fun { res; res_r; _ } ->
-        if Lwt.is_sleeping res then Lwt.wakeup_later_exn res_r e)
+      (fun { meth; res; res_r; _ } ->
+        if Lwt.is_sleeping res then Lwt.wakeup_later_exn res_r (error meth))
       q;
     Queue.clear q;
     Lwt_condition.broadcast_exn connection.condition e
@@ -90,7 +106,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
   let close = close_with Closed
 
   (* [shut connection state e] closes [connection] with [state], finalises it
-     unless it already was, and fails its calls with [e]. *)
+     unless it already was, and fails its calls according to [e]. *)
   let shut connection state e =
     close_with state connection;
     Lwt.finalize
@@ -100,8 +116,8 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
           connection.finalised <- true;
           connection.finalise connection))
       (fun () ->
-        queue_fail connection connection.in_flight e;
-        queue_fail connection connection.waiting e;
+        queue_fail connection `In_flight e;
+        queue_fail connection `Waiting e;
         Lwt.return_unit)
 
   let shutdown connection =
@@ -128,6 +144,13 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Full (ic, _) | Closing (ic, _) | Half ic -> (
         Response.read ic >>= fun res ->
         match res with
+        | `Ok res
+          when Response.status res <> `Switching_protocols
+               && Cohttp.Code.(
+                    is_informational (code_of_status (Response.status res))) ->
+            (* An interim response precedes the final response to the same
+               request (RFC 9110, section 15.2). *)
+            reader connection
         | `Ok res ->
             if
               connection.persistent = `Unknown
@@ -269,7 +292,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
                call, meanwhile. *)
             shutdown connection;
             if Lwt.is_sleeping res then Lwt.wakeup_later_exn res_r e;
-            queue_fail connection connection.waiting Retry;
+            queue_fail connection `Waiting Retry;
             Lwt.return_unit)
         >>= fun () ->
         if connection.persistent = `False then (
@@ -279,14 +302,14 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         connection.state <- Half ic;
         *)
           shutdown connection;
-          queue_fail connection connection.waiting Retry;
+          queue_fail connection `Waiting Retry;
           Lwt.return_unit)
         else writer connection
     | Closed ->
-        queue_fail connection connection.waiting Retry;
+        queue_fail connection `Waiting Retry;
         Lwt.return_unit
     | Failed e ->
-        queue_fail connection connection.waiting e;
+        queue_fail connection `Waiting e;
         Lwt.return_unit
     | Half _ -> Lwt.return_unit
     | Connecting _ -> assert false

@@ -58,7 +58,11 @@ module Set_cookie_hdr : sig
     t
 
   val serialize : ?version:[ `HTTP_1_0 | `HTTP_1_1 ] -> t -> string * string
-  (** Return an HTTP header *)
+  (** Return an HTTP header.
+
+      @raise Invalid_argument
+        if the cookie name, value, path or domain contains [';'], CR, LF or NUL.
+  *)
 
   val extract : Header.t -> (string * t) list
   (** Return the list of cookies sent by the server *)
@@ -89,5 +93,8 @@ module Cookie_hdr : sig
   (** Return the list of cookies sent by the client *)
 
   val serialize : cookie list -> string * string
-  (** [serialize cookies] returns an HTTP header containing [cookies] *)
+  (** [serialize cookies] returns an HTTP header containing [cookies].
+
+      @raise Invalid_argument
+        if a cookie name or value contains [';'], CR, LF or NUL. *)
 end

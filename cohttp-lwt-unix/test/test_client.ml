@@ -141,6 +141,55 @@ let test_persistent uri =
   let handler = Connection.call connection in
   tests handler uri >|= fun () -> Connection.close connection
 
+(* An interim response, here 103 Early Hints, precedes the final response to
+ * the same request. It used to be taken as the final response, and the
+ * following responses were given to the wrong requests. *)
+let test_interim_response () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >>= fun () ->
+  Lwt_unix.listen socket 1;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  let server =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    let responses =
+      "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n"
+      ^ "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nfirst"
+      ^ "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecond"
+    in
+    Lwt_unix.write_string fd responses 0 (String.length responses) >|= fun _ ->
+    fd
+  in
+  Lwt.finalize
+    (fun () ->
+      Connection.Net.resolve ~ctx:(Lazy.force Connection.Net.default_ctx) uri
+      >>= Connection.connect ~persistent:true
+      >>= fun connection ->
+      let get () =
+        Connection.call connection `GET uri >>= fun (res, body) ->
+        Body.to_string body >|= fun body -> (Response.status res, body)
+      in
+      let first = get () in
+      let second = get () in
+      first >>= fun first ->
+      second >|= fun second ->
+      Connection.close connection;
+      assert_equal (`OK, "first") first;
+      assert_equal (`OK, "second") second)
+    (fun () ->
+      (match Lwt.state server with
+        | Lwt.Return fd -> Lwt_unix.close fd
+        | Lwt.Fail _ | Lwt.Sleep ->
+            Lwt.cancel server;
+            Lwt.return_unit)
+      >>= fun () -> Lwt_unix.close socket)
+
 (* In case persistent connections are not used, a new connection needs to be
  * opened for each request.
  * This might result in a massive amount of parallel connections. *)
@@ -195,6 +244,50 @@ let test_cache uri =
   let handler = Cache.call cache in
   (* <- this is a partial application *)
   tests handler uri
+
+(* A server that reads each request and closes the connection without
+ * answering may have processed it. The cache retries a GET, but not a POST,
+ * which used to reach the server three times (#1159). *)
+let test_cache_close_before_response () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >>= fun () ->
+  Lwt_unix.listen socket 8;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  let received = ref 0 in
+  let rec serve () =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    incr received;
+    Lwt_unix.close fd >>= serve
+  in
+  let server = serve () in
+  let call meth =
+    received := 0;
+    let handler = Cache.call (Cache.create ()) in
+    Lwt.try_bind
+      (fun () -> handler ~body:(`String "amount=10") meth uri)
+      (fun (_, body) -> Body.drain_body body >|= fun () -> None)
+      (fun e -> Lwt.return_some e)
+    >|= fun e -> (e, !received)
+  in
+  Lwt.finalize
+    (fun () ->
+      call `GET >>= fun (e, received) ->
+      assert_bool "GET fails with Retry" (e = Some Connection.Retry);
+      assert_equal ~printer:string_of_int 3 received;
+      call `POST >|= fun (e, received) ->
+      assert_bool "POST fails, but not with Retry"
+        (match e with Some Connection.Retry | None -> false | Some _ -> true);
+      assert_equal ~printer:string_of_int 1 received)
+    (fun () ->
+      Lwt.cancel server;
+      Lwt_unix.close socket)
 
 (* In case you want to stick with the convenience Client.{call, get, put, ...}
  * functions, you may set another default connection cache: *)
@@ -327,10 +420,12 @@ let tests uri =
       fun () -> test_unknown_persistence_body_failure uri );
     ("high-level interface", fun () -> test_persistent uri);
     ("persistent connection", fun () -> test_persistent uri);
+    ("interim response", test_interim_response);
     ("non-persistent connection", fun () -> test_non_persistent uri);
     ("unknown persistence connection", fun () -> test_unknown uri);
     ("cache", fun () -> test_cache uri);
     ("high-level cached interface", fun () -> test_client_cached uri);
+    ("close before response with cache", test_cache_close_before_response);
   ]
 
 let _ =

@@ -27,7 +27,7 @@ rule header_value = parse
   | ';' { SEMI }
   | ',' { COMMA }
   | '=' { EQUAL }
-  | '\"' { QS (List.fold_right (^) (qs [] lexbuf) "") }
+  | '\"' { QS (String.concat "" (List.rev (qs [] lexbuf))) }
   | (token)+ as tok { TOK tok }
   | ' ' { header_value lexbuf }
   | eof { EOI }

@@ -80,9 +80,21 @@ let pipe_of_body read_chunk ic =
               >>| fun _ -> `Finished ()
           | Done -> return (`Finished ())))
 
+let pipe_of_body_with_finished read_chunk ic =
+  let finished = Ivar.create () in
+  let read_chunk ic =
+    read_chunk ic >>| fun chunk ->
+    (match chunk with
+    | Cohttp.Transfer.Chunk _ -> ()
+    | Final_chunk _ | Done -> Ivar.fill_if_empty finished ());
+    chunk
+  in
+  (pipe_of_body read_chunk ic, Ivar.read finished)
+
 module Private = struct
   let write_body = write_body
   let pipe_of_body = pipe_of_body
+  let pipe_of_body_with_finished = pipe_of_body_with_finished
   let disable_chunked_encoding = disable_chunked_encoding
   let drain = drain
 end

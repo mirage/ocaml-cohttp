@@ -58,6 +58,41 @@ let valid_set_cookie () =
   aes "header value 1.1"
     "Domain=ocaml.org; Max-Age=100; Path=/foo/bar; Version=1" v
 
+let set_cookie_with_comma () =
+  let h =
+    Cohttp.Header.of_list
+      [
+        ( "Set-Cookie",
+          "id=a,secure; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/" );
+      ]
+  in
+  match Cohttp.Cookie.Set_cookie_hdr.extract h with
+  | [ (n, c) ] ->
+      aes "name" "id" n;
+      aes "value" "a,secure" (Cohttp.Cookie.Set_cookie_hdr.value c);
+      Alcotest.(check bool)
+        "secure" false
+        (Cohttp.Cookie.Set_cookie_hdr.secure c);
+      aeso "path" (Some "/") (Cohttp.Cookie.Set_cookie_hdr.path c)
+  | l -> Alcotest.failf "expected one cookie, got %d" (List.length l)
+
+let set_cookie_rejects_delimiters () =
+  let serialize c () = ignore (Cohttp.Cookie.Set_cookie_hdr.serialize c) in
+  let make = Cohttp.Cookie.Set_cookie_hdr.make in
+  let raises name f =
+    match f () with
+    | () -> Alcotest.failf "%s: expected Invalid_argument" name
+    | exception Invalid_argument _ -> ()
+  in
+  raises "value with ;" (serialize (make ("id", "a; Domain=example.com")));
+  raises "value with CRLF" (serialize (make ("id", "a\r\nX-Injected: 1")));
+  raises "name with ;" (serialize (make ("a;b", "c")));
+  raises "path with ;" (serialize (make ~path:"/; Secure" ("id", "a")));
+  raises "domain with LF"
+    (serialize (make ~domain:"example.com\nX: 1" ("id", "a")));
+  raises "cookie with ;" (fun () ->
+      ignore (Cohttp.Cookie.Cookie_hdr.serialize [ ("id", "a; admin=1") ]))
+
 let t_cookies = Alcotest.(list (pair string string))
 
 let cookie_with_eq_val () =
@@ -495,6 +530,10 @@ let () =
       ( "Cookie",
         [
           ("Valid Set-Cookie", `Quick, valid_set_cookie);
+          ("Set-Cookie with comma", `Quick, set_cookie_with_comma);
+          ( "Set-Cookie rejects delimiters",
+            `Quick,
+            set_cookie_rejects_delimiters );
           ("Valid Cookie", `Quick, valid_cookie);
           ("Cookie with =", `Quick, cookie_with_eq_val);
           ("Ignores empty cookie", `Quick, ignores_empty_cookie);
