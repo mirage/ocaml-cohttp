@@ -169,22 +169,30 @@ module Make (IO : S.IO) = struct
 
   open IO
 
-  let rec read ic =
+  (* [buffered] is the length of the input buffer at the previous partial
+     parse. A refill that adds nothing means that the buffer is full. *)
+  let rec read' ~buffered ic =
     let result =
       IO.with_input_buffer ic ~f:(fun buf ~pos ~len ->
           match Http.Private.Parser.parse_request ~pos ~len buf with
           | Ok (req, consumed) -> (`Ok req, consumed)
-          | Error Partial -> (`Partial, 0)
+          | Error Partial -> (`Partial len, 0)
           | Error (Msg msg) -> (`Invalid msg, 0))
     in
     match result with
-    | `Partial -> (
-        IO.refill ic >>= function `Ok -> read ic | `Eof -> return `Eof)
+    | `Partial len when len = buffered ->
+        return (`Invalid "Request header too large")
+    | `Partial len -> (
+        IO.refill ic >>= function
+        | `Ok -> read' ~buffered:len ic
+        | `Eof -> return `Eof)
     | `Ok req ->
         if is_valid_uri (Http.Request.resource req) (Http.Request.meth req) then
           return (`Ok req)
         else return (`Invalid "bad request URI")
     | `Invalid msg -> return (`Invalid msg)
+
+  let read ic = read' ~buffered:(-1) ic
 
   let make_body_reader req ic =
     Transfer_IO.make_reader (Header.get_transfer_encoding req.headers) ic

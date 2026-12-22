@@ -68,6 +68,21 @@ let client server =
   assert (String.equal body expected_response);
   Lwt_io.shutdown_server server
 
+(* A request larger than the 16 KiB input buffer is rejected. Without the
+   check the read loop spins without yielding, so an alarm bounds it. *)
+let header_larger_than_buffer () =
+  let request = "GET / HTTP/1.1\r\nx: " ^ String.make 20_000 'y' ^ "\r\n\r\n" in
+  let ic = Lwt_io.of_bytes ~mode:Lwt_io.input (Lwt_bytes.of_string request) in
+  let oc = Lwt_io.of_bytes ~mode:Lwt_io.output (Lwt_bytes.create 4096) in
+  Sys.set_signal Sys.sigalrm
+    (Sys.Signal_handle
+       (fun _ ->
+         prerr_endline "reading a request larger than the buffer never ended";
+         exit 1));
+  ignore (Unix.alarm 10);
+  let+ () = Cohttp_server_lwt_unix.handle_connection http_server (ic, oc) in
+  ignore (Unix.alarm 0)
+
 (* Chunked request bodies are sent as raw bytes, so that malformed bodies and
    bytes following them reach the server unchanged. *)
 
@@ -177,6 +192,7 @@ let () =
   at_exit delete_socket;
   at_exit delete_raw_socket;
   Lwt_main.run
-    (let* server = server () in
+    (let* () = header_larger_than_buffer () in
+     let* server = server () in
      let* () = client server in
      raw_tests ())

@@ -380,6 +380,67 @@ let useless_null_content_length_header () =
     "null content-length header are not sent for bodyless methods" expected
     (Buffer.to_string output)
 
+(* An input buffer of [capacity] bytes over [src]. Like a full Bytebuffer, a
+   refill returns [`Ok] without adding anything when the buffer is full. *)
+module Bounded_io = struct
+  type 'a t = 'a
+
+  let ( >>= ) v f = f v
+  let return v = v
+
+  type ic = {
+    src : string;
+    capacity : int;
+    mutable pos : int;
+    mutable fill : int;
+    mutable refills : int;
+  }
+
+  type oc = unit
+  type conn = unit
+
+  let refill ic =
+    ic.refills <- ic.refills + 1;
+    if ic.refills > 100 then Alcotest.fail "refill made no progress";
+    if ic.fill = String.length ic.src then `Eof
+    else (
+      ic.fill <- min (String.length ic.src) (ic.pos + ic.capacity);
+      `Ok)
+
+  let with_input_buffer ic ~f =
+    let res, consumed = f ic.src ~pos:ic.pos ~len:(ic.fill - ic.pos) in
+    ic.pos <- ic.pos + consumed;
+    res
+
+  let read_line _ = None
+  let read _ _ = ""
+  let write () _ = ()
+  let flush () = ()
+end
+
+module Bounded_request = Cohttp.Request.Private.Make (Bounded_io)
+
+let t_parse_result_string : string Parse_result.t Alcotest.testable =
+  Alcotest.testable
+    (fun fmt -> function
+      | `Invalid s -> Format.fprintf fmt "`Invalid %s" s
+      | `Eof -> Format.fprintf fmt "`Eof"
+      | `Ok s -> Format.fprintf fmt "`Ok %s" s)
+    ( = )
+
+let read_header_larger_than_buffer () =
+  let read src =
+    let ic =
+      { Bounded_io.src; capacity = 64; pos = 0; fill = 0; refills = 0 }
+    in
+    Parse_result.map (Bounded_request.read ic) ~f:Cohttp.Request.resource
+  in
+  Alcotest.check t_parse_result_string "fits in the buffer" (`Ok "/")
+    (read "GET / HTTP/1.1\r\nx: y\r\n\r\n");
+  Alcotest.check t_parse_result_string "larger than the buffer"
+    (`Invalid "Request header too large")
+    (read ("GET / HTTP/1.1\r\nx: " ^ String.make 100 'y' ^ "\r\n\r\n"))
+
 let chunked_body_reader body =
   let ic = Buffer.create 1024 in
   let () =
@@ -482,6 +543,12 @@ let () =
             `Quick,
             parse_request_uri_host_traversal );
           ("uri round-trip", `Quick, uri_round_trip);
+        ] );
+      ( "Read",
+        [
+          ( "header larger than the buffer",
+            `Quick,
+            read_header_larger_than_buffer );
         ] );
       ( "Body",
         [
