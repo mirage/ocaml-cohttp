@@ -157,6 +157,27 @@ let read_malformed_header () =
   | `Ok _ -> Alcotest.fail "a header line without a colon was accepted"
   | `Eof -> Alcotest.fail "unexpected end of input"
 
+let fixed_body () =
+  let reader length data =
+    let response = Response.make ~encoding:(Fixed length) () in
+    Response_io.make_body_reader response (String_io.open_in data)
+  in
+  let read = Response_io.read_body_chunk in
+  let complete = reader 3L "abc" in
+  assert (read complete = Transfer.Final_chunk "abc");
+  assert (read complete = Transfer.Done);
+  assert (read (reader 0L "") = Transfer.Done);
+  let short = reader 4L "abc" in
+  assert (read short = Transfer.Chunk "abc");
+  let check_truncated reader =
+    Alcotest.check_raises "truncated body"
+      (Failure "Unexpected end of fixed-length body") (fun () ->
+        ignore (read reader))
+  in
+  check_truncated short;
+  check_truncated short;
+  check_truncated (reader 4L "")
+
 let () =
   Alcotest.run "test_response"
     [
@@ -183,6 +204,7 @@ let () =
         ] );
       ( "Parsing",
         [
+          ("fixed-length body", `Quick, fixed_body);
           ("status codes", `Quick, read_status_codes);
           ("malformed header", `Quick, read_malformed_header);
         ] );

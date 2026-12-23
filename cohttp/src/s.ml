@@ -75,7 +75,11 @@ module type Http_io = sig
   val read : IO.ic -> [ `Eof | `Invalid of string | `Ok of t ] IO.t
   val make_body_writer : flush:bool -> t -> IO.oc -> writer
   val make_body_reader : t -> IO.ic -> reader
+
   val read_body_chunk : reader -> Transfer.chunk IO.t
+  (** Fails with [Failure] if the input ends before the declared
+      [Content-Length] or the last chunk of a chunked body. *)
+
   val write_header : t -> IO.oc -> unit IO.t
   val write_body : writer -> string -> unit IO.t
   val write : flush:bool -> (writer -> unit IO.t) -> t -> IO.oc -> unit IO.t

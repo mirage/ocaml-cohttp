@@ -87,6 +87,16 @@ let () =
     Alcotest.(check int)
       "streamed body" 20000
       (String.length Eio.Buf_read.(of_flow ~max_size:21000 body |> take_all))
+  and head_response socket =
+    let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+    let headers = Http.Header.init_with "connection" "close" in
+    let _, body =
+      Cohttp_eio.Client.call ~sw ~headers client `HEAD
+        (Uri.of_string "http://localhost/")
+    in
+    Alcotest.(check string)
+      "no HEAD response body" ""
+      Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
   and missing socket =
     let () =
       Eio.Flow.write socket
@@ -298,6 +308,7 @@ let () =
           test_case "request header limit" request_limit;
           test_case "response header limit" response_limit;
           test_case "body larger than header limit" large_body;
+          test_case "HEAD length is metadata" head_response;
           test_case "missing" missing;
           test_case "streaming response" streaming_response;
           test_case "request body" request_body;
