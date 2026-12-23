@@ -211,6 +211,36 @@ let reject_malformed_lines () =
       ("GET / HTTP/1.1\r\nHost: a\tb\r\n\r\n", "Ok");
     ]
 
+let request_framing () =
+  let check expect headers =
+    let request = "POST / HTTP/1.1\r\n" ^ headers ^ "\r\n\r\n" in
+    let valid =
+      match Parser.parse_request request with
+      | Error (Parser.Msg _) -> false
+      | Error Parser.Partial -> failwith "Unexpected partial parse"
+      | Ok _ -> true
+    in
+    [%test_result: bool] ~message:headers ~expect valid
+  in
+  List.iter ~f:(check false)
+    [
+      "Content-Length: 1\r\nTransfer-Encoding: chunked";
+      "Transfer-Encoding: gzip\r\ncontent-length: 0";
+      "Content-Length: 2\r\ncontent-length: 1";
+      "Content-Length: 2\r\nContent-Length: 2";
+      "Content-Length: 2, 1";
+      "Content-Length: -1";
+      "Content-Length: 99999999999999999999";
+      "Transfer-Encoding: chunked, gzip";
+      "Content-Range: bytes 0-2/8";
+    ];
+  List.iter ~f:(check true)
+    [
+      "Content-Length: 0";
+      "Content-Range: bytes 0-2/8\r\nContent-Length: 3";
+      "Transfer-Encoding: gzip\r\nTransfer-Encoding: Chunked";
+    ]
+
 open Base_quickcheck
 
 let parse_chunk_length () =
@@ -302,6 +332,7 @@ let () =
           test_case "parse a proxy GET request" `Quick parse_proxy_get;
           test_case "reject control characters and malformed lines" `Quick
             reject_malformed_lines;
+          test_case "request framing" `Quick request_framing;
         ] );
       ( "chunked encoding",
         [
