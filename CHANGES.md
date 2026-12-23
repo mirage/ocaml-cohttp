@@ -70,6 +70,10 @@
 
 ### Other fixes
 
+- On Windows, `Cohttp.Path.normalise` and `Cohttp.Path.resolve_local_file` now
+  treat decoded backslashes as path separators when resolving dot segments.
+  This keeps the resulting path under the document root.
+
 - cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
   and 0.10.1. (#1164 @balat @talex5)
 
