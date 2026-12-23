@@ -27,6 +27,11 @@
   returns `` `Invalid reason `` on a header line without a colon. `parse`
   still stops there and returns the headers read so far. (#1032, #1179 @avsm)
 
+- http rejects incoming requests that combine `Transfer-Encoding` and
+  `Content-Length`, repeat `Content-Length` or give an invalid length.
+  A request transfer coding list must end in `chunked`. A `Content-Range`
+  alone no longer determines the request body length.
+
 - cohttp: `Cookie.Set_cookie_hdr.serialize` and
   `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
   value, path or domain contains `;`, CR, LF or NUL. These characters could

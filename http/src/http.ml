@@ -1163,11 +1163,33 @@ module Parser = struct
     eol source;
     version
 
+  (* Validate the wire framing before a request reaches a body reader.
+     Content-Range can describe a partial representation but cannot determine
+     the length of a request body (RFC 9112, section 6.3). *)
+  let check_request_framing headers =
+    match
+      ( Header.get_multi headers "content-length",
+        Header.get_multi_concat headers "transfer-encoding" )
+    with
+    | _ :: _, Some _ ->
+        raise_notrace (Msg "Both Transfer-Encoding and Content-Length")
+    | _ :: _ :: _, None -> raise_notrace (Msg "Multiple Content-Length fields")
+    | [ _ ], None ->
+        if Header.get_content_range headers = None then
+          raise_notrace (Msg "Invalid Content-Length")
+    | [], Some te ->
+        if not (Header.is_chunked te) then
+          raise_notrace (Msg "Final request transfer coding must be chunked")
+    | [], None ->
+        if Header.mem headers "content-range" then
+          raise_notrace (Msg "Content-Range without request body framing")
+
   let[@warning "-3"] request source =
     let meth = meth source in
     let path = token source in
     let version = version source in
     let headers = headers source in
+    check_request_framing headers;
     { Request.headers; meth; resource = path; version }
 
   type error = Partial | Msg of string
