@@ -19,6 +19,13 @@ let handler _conn request body =
       Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/post" -> Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/ignore" -> Cohttp_eio.Server.respond_string ~status:`OK ~body:"ignored" ()
+  | "/headers" ->
+      let field = String.make 8200 'a' in
+      let headers = Http.Header.of_list [ ("a", field); ("b", field) ] in
+      Cohttp_eio.Server.respond_string ~headers ~status:`OK ~body:"" ()
+  | "/large-body" ->
+      Cohttp_eio.Server.respond_string ~status:`OK ~body:(String.make 20000 'b')
+        ()
   | "/big" ->
       Cohttp_eio.Server.respond ~status:`OK
         ~body:(Eio.Flow.string_source big_body)
@@ -55,6 +62,31 @@ let () =
       "response"
       "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 4\r\n\r\nroot"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and request_limit socket =
+    let prefix = "GET / HTTP/1.1\r\nx: " in
+    Eio.Flow.copy_string
+      (prefix ^ String.make ((16 * 1024) - String.length prefix) 'a')
+      socket;
+    Eio.Flow.shutdown socket `Send;
+    let input = Eio.Buf_read.of_flow ~max_size:1024 socket in
+    Alcotest.(check string)
+      "status" "HTTP/1.1 400 Bad Request" (Eio.Buf_read.line input)
+  and response_limit socket =
+    let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+    Alcotest.check_raises "total size of header lines"
+      (Failure "Response header too large") (fun () ->
+        ignore
+          (Cohttp_eio.Client.get ~sw client
+             (Uri.of_string "http://localhost/headers")))
+  and large_body socket =
+    let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+    let _, body =
+      Cohttp_eio.Client.get ~sw client
+        (Uri.of_string "http://localhost/large-body")
+    in
+    Alcotest.(check int)
+      "streamed body" 20000
+      (String.length Eio.Buf_read.(of_flow ~max_size:21000 body |> take_all))
   and missing socket =
     let () =
       Eio.Flow.write socket
@@ -263,6 +295,9 @@ let () =
       ( "cohttp-eio server",
         [
           test_case "root" root;
+          test_case "request header limit" request_limit;
+          test_case "response header limit" response_limit;
+          test_case "body larger than header limit" large_body;
           test_case "missing" missing;
           test_case "streaming response" streaming_response;
           test_case "request body" request_body;

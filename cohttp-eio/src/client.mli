@@ -1,6 +1,8 @@
 open Eio.Std
 
 type t
+(** Response heads, including the status line, are limited to 16 KiB. Larger
+    heads cause the request to fail with [Failure]. *)
 
 include
   Cohttp.Generic.Client.S
