@@ -20,9 +20,9 @@ val call :
     encoding. Depending on the given [uri], we choose a way to start a
     communication such as:
 
-    - If the scheme is [https], we try to initiate an SSL connection with the
-      given [ssl_ctx] or a default one on the default port ([*:443]) or the
-      specified one.
+    - For [https], the default TLS configuration verifies the certificate
+      against the requested hostname. If you supply [ssl_config], you are
+      responsible for its verification policy.
     - If the scheme is [httpunix], we use a UNIX domain socket.
     - If the scheme ie [http], we try an usual TCP/IP connection on the default
       port ([*:80]) or the specified one. *)

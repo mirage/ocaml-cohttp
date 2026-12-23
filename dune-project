@@ -189,6 +189,10 @@
 
 (package
  (name cohttp-async)
+ (depopts async_ssl)
+ (conflicts
+  (async_ssl
+   (< v0.17.0)))
  (synopsis "CoHTTP implementation for the Async concurrency library")
  (description
   "An HTTP client and server for the Async concurrency library. See the\n`Cohttp_async` module for the API and `cohttp-async/bin/` in the source\ntree for example client and server programs.\n")
