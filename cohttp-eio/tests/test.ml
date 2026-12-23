@@ -55,6 +55,16 @@ let () =
       "response"
       "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 4\r\n\r\nroot"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and head_response socket =
+    let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+    let headers = Http.Header.init_with "connection" "close" in
+    let _, body =
+      Cohttp_eio.Client.call ~sw ~headers client `HEAD
+        (Uri.of_string "http://localhost/")
+    in
+    Alcotest.(check string)
+      "no HEAD response body" ""
+      Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
   and missing socket =
     let () =
       Eio.Flow.write socket
@@ -263,6 +273,7 @@ let () =
       ( "cohttp-eio server",
         [
           test_case "root" root;
+          test_case "HEAD length is metadata" head_response;
           test_case "missing" missing;
           test_case "streaming response" streaming_response;
           test_case "request body" request_body;

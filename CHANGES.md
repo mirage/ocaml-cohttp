@@ -45,7 +45,8 @@
 
 - `read_body_chunk` in cohttp and `Context.read_body` and
   `Context.discard_body` in cohttp-server-lwt-unix now fail with `Failure`
-  if the input ends before the declared `Content-Length`.
+  if the input ends before the declared `Content-Length`. Async and Eio
+  clients skip the body of a HEAD response even when a length is present.
 
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,

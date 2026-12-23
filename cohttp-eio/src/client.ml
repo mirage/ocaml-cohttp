@@ -59,6 +59,7 @@ let call_on_socket ~sw ?headers ?body ?(chunked = false) meth uri socket =
   match Io.Response.read input with
   | `Eof -> failwith "connection closed by peer"
   | `Invalid reason -> failwith reason
+  | `Ok response when meth = `HEAD -> (response, Eio.Flow.string_source "")
   | `Ok response -> (
       match Cohttp.Response.has_body response with
       | `No -> (response, Eio.Flow.string_source "")
