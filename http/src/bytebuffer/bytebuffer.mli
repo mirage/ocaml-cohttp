@@ -36,6 +36,10 @@ end) (Refill : sig
   val refill : src -> bytes -> pos:int -> len:int -> [ `Ok of int | `Eof ] IO.t
 end) : sig
   val refill : t -> Refill.src -> [ `Ok | `Eof ] IO.t
+
   val read_line : t -> Refill.src -> string option IO.t
+  (** Read a CRLF-terminated line. A line longer than 16 KiB including CRLF
+      raises [Failure]. Discard the connection after this error. *)
+
   val read : t -> Refill.src -> int -> string IO.t
 end

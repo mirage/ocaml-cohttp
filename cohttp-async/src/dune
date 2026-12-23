@@ -13,6 +13,11 @@
   uri-sexp
   ipaddr.unix
   conduit-async
+  (select
+   client_tls.ml
+   from
+   (async_ssl -> client_tls.ssl.ml)
+   (!async_ssl -> client_tls.dummy.ml))
   magic-mime
   http
   http_bytebuffer

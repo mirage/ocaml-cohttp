@@ -184,18 +184,18 @@ module Context = struct
     { request; ic; oc; response_sent; response_send; request_body = Unread }
 
   let rec step_fixed t ~(f : Body.Substring.t -> _ -> _ Lwt.t) ~init ~left :
-      (_ * int) option Lwt.t =
-    if left = 0 then Lwt.return_none
+      (_ * int64) option Lwt.t =
+    if left = 0L then Lwt.return_none
     else if Input_channel.remaining t.ic = 0 then
       Input_channel.refill t.ic >>= function
       | `Ok -> step_fixed t ~f ~init ~left
-      | `Eof -> Lwt.return_none (* TODO invalid input *)
+      | `Eof -> Lwt.fail_with "Unexpected end of fixed-length body"
     else
       let+ res =
         Input_channel.with_input_buffer' t.ic ~f:(fun base ~pos ~len ->
-            let len = min left len in
+            let len = Int64.to_int (min left (Int64.of_int len)) in
             let+ acc = f { Body.Substring.base; pos; len } init in
-            ((acc, left - len), len))
+            ((acc, Int64.sub left (Int64.of_int len)), len))
       in
       Some res
 
@@ -249,7 +249,7 @@ module Context = struct
           | None -> Lwt.return init
           | Some (acc, left) -> loop acc left
         in
-        loop init (Int64.to_int i)
+        loop init i
     | Chunked ->
         let rec loop init =
           step_chunked t ~f ~init >>= function

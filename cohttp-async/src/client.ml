@@ -30,9 +30,7 @@ module Net = struct
           match (Uri.scheme uri, ssl_config) with
           | Some "https", Some config -> `OpenSSL (addr, port, config)
           | Some "https", None ->
-              let config =
-                Conduit_async.V2.Ssl.Config.create ~hostname:host ()
-              in
+              let config = Client_tls.config ~hostname:host in
               `OpenSSL (addr, port, config)
           | _ -> `TCP (addr, port)))
     >>= fun mode ->
@@ -45,10 +43,13 @@ module Net = struct
     (Input_channel.create r, w)
 end
 
-let read_response ic =
+let read_response ~meth ic =
   Io.Response.read ic >>| function
   | `Eof -> failwith "Connection closed by remote host"
   | `Invalid reason -> failwith reason
+  (* Content-Length on a HEAD response describes the corresponding GET. *)
+  | `Ok res when Http.Method.compare meth `HEAD = 0 ->
+      (res, Pipe.of_list [], Deferred.unit)
   | `Ok res -> (
       match Cohttp.Response.has_body res with
       | `Yes | `Unknown ->
@@ -73,7 +74,7 @@ let request ?interrupt ?ssl_config ?uri ?(body = `Empty) req =
           Body.Private.write_body Io.Request.write_body body writer)
         req oc
       >>= fun () ->
-      read_response ic >>| fun (resp, body, _) ->
+      read_response ~meth:(Http.Request.meth req) ic >>| fun (resp, body, _) ->
       don't_wait_for
         ( Pipe.closed body >>= fun () ->
           Deferred.all_unit [ Input_channel.close ic; Writer.close oc ] );
@@ -117,7 +118,8 @@ module Connection = struct
             Body.Private.write_body Io.Request.write_body body writer)
           req oc
         >>= fun () ->
-        read_response ic >>= fun (resp, body, finished) ->
+        read_response ~meth:(Http.Request.meth req) ic
+        >>= fun (resp, body, finished) ->
         Ivar.fill_exn res (resp, `Pipe body);
         (* block starting any more requests until the consumer has finished
            reading this request and the body reader is done with [ic] *)

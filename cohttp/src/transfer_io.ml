@@ -95,15 +95,21 @@ module Make (IO : S.IO) = struct
   end
 
   module Fixed = struct
+    let truncated () = failwith "Unexpected end of fixed-length body"
+
     let read ~remaining ic () =
       (* TODO functorise string to a bigbuffer *)
       match !remaining with
       | 0L -> return Done
+      | -1L -> truncated ()
       | len -> (
           let max_read_len = Int64.of_int 0x8000 in
           let read_len = Int64.to_int (min len max_read_len) in
           read ic read_len >>= function
-          | "" -> return Done
+          | "" ->
+              (* Keep reporting the truncation on subsequent reads. *)
+              remaining := -1L;
+              truncated ()
           | buf ->
               remaining :=
                 Int64.sub !remaining (Int64.of_int (String.length buf));

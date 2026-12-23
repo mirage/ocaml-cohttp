@@ -43,6 +43,8 @@ let make ?(conn_closed = fun _ -> ()) ~callback () =
 
 let read input =
   match Io.Request.read input with
+  | exception Eio.Buf_read.Buffer_limit_exceeded ->
+      `Invalid "Request header too large"
   | (`Eof | `Invalid _) as e -> e
   | `Ok request -> (
       match Http.Request.has_body request with
@@ -155,7 +157,7 @@ let handle_connection t socket peer_address =
   let () =
     Logs.info (fun m ->
         m "%a: accept connection" Eio.Net.Sockaddr.pp peer_address)
-  and input = Eio.Buf_read.of_flow ~max_size:max_int socket in
+  and input = Io.input socket in
   try
     Eio.Buf_write.with_flow socket @@ fun output ->
     callback t (sw, peer_address) input output

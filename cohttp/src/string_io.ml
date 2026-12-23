@@ -75,7 +75,6 @@ module M = struct
 
   let read x n =
     match read_exactly' x n with
-    | None when x.pos >= x.len -> raise End_of_file
     | None -> return (read_rest x)
     | Some x -> return x
 

@@ -9,7 +9,8 @@ val resolve_local_file : docroot:string -> uri:Uri.t -> string
 val normalise : Uri.t -> string
 (** [normalise uri] returns the path of [uri] with percent-encoding decoded
     exactly once and [.]/[..] segments resolved, as a relative path that can
-    never ascend above its root.
+    never ascend above its root. On Windows, both slashes and backslashes
+    separate path components. The result uses forward slashes.
 
     Use this to derive a lookup key from a request URI, for example a filesystem
     path or a key-value store key. *)

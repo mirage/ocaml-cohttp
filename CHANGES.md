@@ -4,12 +4,12 @@
 
 - All packages now require Dune 3.23 or later. (@avsm)
 - cohttp-eio and cohttp-bench now require Eio 1.4 or later. (#1157 @talex5)
+- TLS support in cohttp-async requires `async_ssl` v0.17.0 or later.
+  The dependency remains optional. (@avsm)
 
 ### API changes
 
-- `Cohttp_eio.Server.handle_connection` serves HTTP requests on an already
-  connected socket. Applications can supply their own accept loop, and tests
-  can use a socket pair without opening a listening port. (#961, #1166 @talex5)
+#### Breaking changes
 
 - `Http.Request.has_body` and `Cohttp.Request.has_body` now use the framing
   headers regardless of the HTTP method. Both return
@@ -23,9 +23,27 @@
   The parser also rejects control characters in the method or request target
   and LF or NUL in header values. (#1156, #1182 @avsm)
 
-- cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
-  returns `` `Invalid reason `` on a header line without a colon. `parse`
-  still stops there and returns the headers read so far. (#1032, #1179 @avsm)
+- `Http.Private.Parser.parse_request` returns `Error (Msg _)` for requests
+  with both `Transfer-Encoding` and `Content-Length`, repeated or invalid
+  `Content-Length` fields, or a transfer coding list that does not end in
+  `chunked`. Requests with `Content-Range` must also supply an explicit
+  `Content-Length` or `Transfer-Encoding`. (@avsm)
+
+- cohttp and cohttp-server-lwt-unix now reject requests whose request line
+  and headers exceed the input buffer (16 KiB by default). The reader reports
+  `Request header too large`. Previously, a refill could succeed without
+  adding any bytes, causing the reader to loop forever on `cohttp-mirage`
+  and `cohttp-server-lwt-unix`. (#1180 @avsm)
+
+- cohttp-eio limits the start line and headers of each request or response
+  to 16 KiB in total. The server replies with `400 Bad Request` for larger
+  requests. The client raises `Failure "Response header too large"` for
+  larger response headers. This limit excludes the body. (@avsm)
+
+- The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
+  `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
+  even across multiple reads. Discard the connection after this error.
+  (@avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.serialize` and
   `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
@@ -47,6 +65,20 @@
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
 
+- When input ends before the declared `Content-Length`, `read_body_chunk`
+  in cohttp and `Context.read_body` and `Context.discard_body` in
+  cohttp-server-lwt-unix now fail with `Failure`. Previously, callers could
+  mistake a truncated body for a complete one. (@avsm)
+
+- On Windows, `Cohttp.Path.normalise` and `Cohttp.Path.resolve_local_file`
+  treat backslashes, including percent-encoded backslashes, as path
+  separators before resolving `.` and `..`. On Unix, backslashes remain
+  part of the filename. (@avsm)
+
+- The default cohttp-async HTTPS client rejects a certificate that does
+  not match the requested hostname. If you pass `ssl_config`, its
+  verification policy still applies. (@avsm)
+
 - cohttp-lwt: when the server closes a connection before answering a
   request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
   PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,
@@ -58,10 +90,15 @@
   or negative. Such clients used to loop forever on non-empty response
   bodies. (#1178 @avsm)
 
-- cohttp-async: the internal `Client.read_response` now resolves to
-  `(response, pipe, finished)` instead of `(response, pipe)`. The internal
-  `Server.read_body` now returns `(body, finished)` instead of `body`.
-  The public client and server signatures are unchanged. (#1184 @avsm)
+#### Additions
+
+- `Cohttp_eio.Server.handle_connection` serves HTTP requests on an already
+  connected socket. Applications can supply their own accept loop, and tests
+  can use a socket pair without opening a listening port. (#961, #1166 @talex5)
+
+- cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
+  returns `` `Invalid reason `` on a header line without a colon. `parse`
+  still stops there and returns the headers read so far. (#1032, #1179 @avsm)
 
 - cohttp-async: `Cohttp_async.Body.Private.pipe_of_body_with_finished` returns
   `(pipe, finished)`. The `finished` value is a `unit Deferred.t` that resolves
@@ -69,6 +106,14 @@
   the pipe early. `pipe_of_body` still returns just the pipe. (#1184 @avsm)
 
 ### Other fixes
+
+- The cohttp-async and cohttp-eio clients return an empty body for HEAD
+  responses even when `Content-Length` is positive. They preserve the
+  header without waiting for the corresponding GET body. (@avsm)
+
+- `Http.Header.clean_dup` avoids repeated scans and string copies on large
+  header lists by grouping fields in a hash table and joining each list
+  of values once. Field names remain case-insensitive. (@avsm)
 
 - cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
   and 0.10.1. (#1164 @balat @talex5)
@@ -154,11 +199,10 @@
   opened. If the file grew while it was being sent, the extra bytes used to
   be sent too which corrupted subsequent responses. (@avsm)
 
-- cohttp and cohttp-server-lwt-unix now reject requests whose request line
-  and headers exceed the input buffer (16 KiB by default). The reader reports
-  `Request header too large`. Previously, a refill could succeed without
-  adding any bytes, causing the reader to loop forever on `cohttp-mirage`
-  and `cohttp-server-lwt-unix`. (#1180 @avsm)
+- In cohttp-async, the internal `Client.read_response` now takes the request
+  method and resolves to `(response, pipe, finished)`. The internal
+  `Server.read_body` now returns `(body, finished)`. The public client and
+  server signatures are unchanged. (#1184 @avsm)
 
 - cohttp-async: a server that keeps a connection alive now waits until the
   body of a request has been read before reading the next request, even when

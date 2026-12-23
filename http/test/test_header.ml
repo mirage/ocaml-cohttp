@@ -390,6 +390,32 @@ let chunked_tests () =
     [ ("transfer-encoding", "gzip"); ("transfer-encoding", "chunked") ];
   check "not chunked" Unknown [ ("transfer-encoding", "gzip") ]
 
+let clean_dup_order () =
+  let headers =
+    [
+      ("Accept", "a");
+      ("Host", "first");
+      ("Set-Cookie", "a");
+      ("accept", "b");
+      ("x", "y");
+      ("HOST", "last");
+      ("set-cookie", "b");
+      ("ACCEPT", "c");
+    ]
+  in
+  aessl "list, singleton and cookie order"
+    [
+      ("ACCEPT", "a,b,c");
+      ("Set-Cookie", "a");
+      ("x", "y");
+      ("HOST", "last");
+      ("set-cookie", "b");
+    ]
+    H.(to_list (clean_dup (of_list headers)));
+  let distinct = List.init 10000 (fun i -> ("x-" ^ string_of_int i, "v")) in
+  aeb "distinct fields keep their positions" true
+    H.(distinct = to_list (clean_dup (of_list distinct)))
+
 let large_header () =
   let sz = 1024 * 1024 * 100 in
   let h = H.init () in
@@ -402,6 +428,7 @@ let tests =
   ( "Unitary Header tests",
     [
       ("Header.to_list", `Quick, to_list_tests);
+      ("Header.clean_dup order", `Quick, clean_dup_order);
       ("Header.is_empty", `Quick, is_empty_tests);
       ("Header.init_with", `Quick, init_with_tests);
       ("Header.mem", `Quick, mem_tests);

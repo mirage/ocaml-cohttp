@@ -251,26 +251,34 @@ module Header = struct
       RFC7230§3.2.2} and can appear multiple times in a response message.
   *)
   let clean_dup (h : t) : t =
-    let add h k v =
-      if is_set_cookie k then (k, v) :: h
-      else
-        let to_add = ref false in
-        let rec loop = function
-          | [] ->
-              to_add := true;
-              []
-          | (k', v') :: hs ->
-              if caseless_equal k k' then
-                if is_header_with_list_value k then (k, v' ^ "," ^ v) :: hs
-                else (
-                  to_add := true;
-                  hs)
-              else (k', v') :: loop hs
-        in
-        let h = loop h in
-        if !to_add then (k, v) :: h else h
+    (* [h] is in reverse wire order. Keep the last occurrence of each
+       singleton, and collect lists at their first position on the wire.
+       Join once per field to avoid repeatedly copying a growing string. *)
+    let fields = Hashtbl.create ~random:true 16 in
+    List.iteri
+      (fun i (k, v) ->
+        let name = String.lowercase_ascii k in
+        if not (is_set_cookie name) then
+          match Hashtbl.find_opt fields name with
+          | None -> Hashtbl.add fields name (i, k, [ v ])
+          | Some (_, key, vs) when is_header_with_list_value name ->
+              Hashtbl.replace fields name (i, key, v :: vs)
+          | Some _ -> ())
+      h;
+    let rec collect acc i = function
+      | [] -> List.rev acc
+      | ((k, _) as pair) :: rest ->
+          let acc =
+            if is_set_cookie k then pair :: acc
+            else
+              let pos, key, vs =
+                Hashtbl.find fields (String.lowercase_ascii k)
+              in
+              if i = pos then (key, String.concat "," vs) :: acc else acc
+          in
+          collect acc (i + 1) rest
     in
-    List.rev h |> List.fold_left (fun acc (k, v) -> add acc k v) []
+    collect [] 0 h
 
   let get_multi_concat ?(list_value_only = false) h k : string option =
     if (not list_value_only) || is_header_with_list_value k then
@@ -1163,11 +1171,33 @@ module Parser = struct
     eol source;
     version
 
+  (* Validate the wire framing before a request reaches a body reader.
+     Content-Range can describe a partial representation but cannot determine
+     the length of a request body (RFC 9112, section 6.3). *)
+  let check_request_framing headers =
+    match
+      ( Header.get_multi headers "content-length",
+        Header.get_multi_concat headers "transfer-encoding" )
+    with
+    | _ :: _, Some _ ->
+        raise_notrace (Msg "Both Transfer-Encoding and Content-Length")
+    | _ :: _ :: _, None -> raise_notrace (Msg "Multiple Content-Length fields")
+    | [ _ ], None ->
+        if Header.get_content_range headers = None then
+          raise_notrace (Msg "Invalid Content-Length")
+    | [], Some te ->
+        if not (Header.is_chunked te) then
+          raise_notrace (Msg "Final request transfer coding must be chunked")
+    | [], None ->
+        if Header.mem headers "content-range" then
+          raise_notrace (Msg "Content-Range without request body framing")
+
   let[@warning "-3"] request source =
     let meth = meth source in
     let path = token source in
     let version = version source in
     let headers = headers source in
+    check_request_framing headers;
     { Request.headers; meth; resource = path; version }
 
   type error = Partial | Msg of string

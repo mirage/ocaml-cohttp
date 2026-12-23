@@ -1,3 +1,6 @@
+val max_header_size : int
+val input : _ Eio.Flow.source -> Eio.Buf_read.t
+
 module IO :
   Cohttp.S.IO
     with type 'a t = 'a

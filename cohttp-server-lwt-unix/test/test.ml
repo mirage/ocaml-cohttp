@@ -83,7 +83,7 @@ let header_larger_than_buffer () =
   let+ () = Cohttp_server_lwt_unix.handle_connection http_server (ic, oc) in
   ignore (Unix.alarm 0)
 
-(* Chunked request bodies are sent as raw bytes, so that malformed bodies and
+(* Request bodies are sent as raw bytes, so that malformed bodies and
    bytes following them reach the server unchanged. *)
 
 let raw_fname = "test-lwt-unix-raw"
@@ -162,16 +162,28 @@ let test_chunked_body () =
   assert (contains output ("/echo:hello" ^ large));
   assert (contains output "/next:")
 
+let check_invalid_body input =
+  read_bodies := [];
+  reads_finished := 0;
+  let* output = raw_request input in
+  let+ () = wait_for_read () in
+  assert (not (contains output "200 OK"));
+  assert (!read_bodies = [])
+
+let test_fixed_body () =
+  let request length =
+    Printf.sprintf "POST /echo HTTP/1.1\r\nContent-Length: %Ld\r\n\r\nabc"
+      length
+  in
+  let* output = raw_request (request 3L) in
+  assert (contains output "/echo:abc");
+  let* () = check_invalid_body (request 4L) in
+  check_invalid_body (request (Int64.succ (Int64.of_int max_int)))
+
 let test_invalid_chunked_body () =
   let smuggled = "GET /smuggled HTTP/1.1\r\nConnection: close\r\n\r\n" in
   Lwt_list.iter_s
-    (fun body ->
-      read_bodies := [];
-      reads_finished := 0;
-      let* output = raw_request (chunked_request body) in
-      let+ () = wait_for_read () in
-      assert (not (contains output "200 OK"));
-      assert (!read_bodies = []))
+    (fun body -> check_invalid_body (chunked_request body))
     [
       "5\r\nhello\r\n" ^ smuggled;
       "5\r\nhelloXX\r\n0\r\n\r\n" ^ smuggled;
@@ -184,6 +196,7 @@ let test_invalid_chunked_body () =
 
 let raw_tests () =
   let* server = raw_server () in
+  let* () = test_fixed_body () in
   let* () = test_chunked_body () in
   let* () = test_invalid_chunked_body () in
   Lwt_io.shutdown_server server
