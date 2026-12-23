@@ -74,6 +74,10 @@ let test_resolve_local_file () =
         "/foo/bar/baz",
         "..%2f..%2fbuzz",
         "/foo/bar/baz/buzz" );
+      ( "mixed separators under docroot",
+        "root/",
+        "/a%5C../..%5cbuzz",
+        if Sys.win32 then "root/buzz" else "root/a\\../..\\buzz" );
       ( "fully percent-encoded grandparent blocked",
         "/foo/bar/baz",
         "%2e%2e%2f%2e%2e%2fbuzz",
@@ -143,12 +147,13 @@ let test_normalise () =
       ("empty segments collapsed", "/foo//bar", "foo/bar");
       ("encoded control preserved", "/sol%001.html", "sol\x001.html");
       ("plain slash separator", "/private/secret.txt", "private/secret.txt");
-      ( "backslash preserved, distinct from slash",
+      ( "backslash uses native path semantics",
         "/private%5csecret.txt",
-        "private\\secret.txt" );
-      ( "encoded backslash traversal preserved verbatim",
+        if Sys.win32 then "private/secret.txt" else "private\\secret.txt" );
+      ( "encoded backslash and dot segments",
         "/..%5c..%5cwindows",
-        "..\\..\\windows" );
+        if Sys.win32 then "windows" else "..\\..\\windows" );
+      ("backslash decoded once", "/..%255cfile", "..%5cfile");
     ]
   in
   List.iter
