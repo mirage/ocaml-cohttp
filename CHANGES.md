@@ -11,6 +11,10 @@
   connected socket. Applications can supply their own accept loop, and tests
   can use a socket pair without opening a listening port. (#961, #1166 @talex5)
 
+- cohttp-eio limits request and response headers, including the start line,
+  to 16 KiB. Larger requests receive a 400 response and larger response
+  headers cause the client call to fail. Bodies still stream independently.
+
 - `Http.Request.has_body` and `Cohttp.Request.has_body` now use the framing
   headers regardless of the HTTP method. Both return
   `` `Yes `` for GET and HEAD requests with a positive `Content-Length` or
