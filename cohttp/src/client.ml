@@ -19,14 +19,16 @@ module type BASE = sig
     Uri.t ->
     (Http.Response.t * body) io)
     with_context
-  (** [call ?headers ?body ?chunked meth uri]
+  (** [call ?headers ?body ?chunked meth uri] sends a request to [uri] using
+      method [meth].
 
-      @return
-        [(response, response_body)] Consume [response_body] in a timely fashion.
-        Please see {!val:call} about how and why.
-      @param chunked
-        use chunked encoding if [true]. The default is [false] for compatibility
-        reasons. *)
+      Read the response body promptly. An unread body can keep the connection
+      open and block later responses on the same connection. If you do not need
+      the body, drain it (e.g. with [Cohttp_lwt.Body.drain_body response] in Lwt
+      or [Eio.Flow.copy response_body Eio.Flow.null] in Eio).
+
+      @param chunked Use chunked encoding for the request body if [true].
+      @return [(response, response_body)] *)
 end
 
 module type S = sig
