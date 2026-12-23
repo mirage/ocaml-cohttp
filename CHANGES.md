@@ -23,6 +23,10 @@
   The parser also rejects control characters in the method or request target
   and LF or NUL in header values. (#1156, #1182 @avsm)
 
+- http: `Bytebuffer.read_line` raises `Failure` when an HTTP line exceeds
+  16 KiB including CRLF, even when split across multiple reads. This limits
+  buffering of response lines, chunk sizes and trailers.
+
 - cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
   returns `` `Invalid reason `` on a header line without a colon. `parse`
   still stops there and returns the headers read so far. (#1032, #1179 @avsm)

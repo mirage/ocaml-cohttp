@@ -61,6 +61,33 @@ let%expect_test "read line" =
   test line (String.length line - 1);
   [%expect {| read line: "" |}]
 
+let%expect_test "line length includes CRLF" =
+  let limit = 16 * 1024 in
+  let check size input =
+    let src = Src.create input in
+    let buf = Bytebuffer.create size in
+    (* Exercise both a complete buffered line and a line split over refills. *)
+    ignore (Refill.refill buf src);
+    match Refill.read_line buf src with
+    | Some s -> Printf.printf "length %d\n" (String.length s)
+    | None -> print_endline "EOF"
+    | exception Failure msg -> print_endline msg
+  in
+  let line = String.make (limit - 2) 'x' in
+  check (limit + 10) (line ^ "\r\nnext\r\n");
+  check (limit - 1) (line ^ "\r\n");
+  check (limit + 1) (line ^ "x\r\n");
+  check (limit - 1) (line ^ "x\r\n");
+  check 4096 (String.make limit 'x');
+  [%expect
+    {|
+    length 16382
+    length 16382
+    HTTP line too long
+    HTTP line too long
+    HTTP line too long
+    |}]
+
 let%expect_test "read fixed" =
   let src = "foobar" in
   let src_len = String.length src in
