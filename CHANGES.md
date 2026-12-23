@@ -119,6 +119,9 @@
   and treat requests without a length as having no body.
   (#1157 @thevilledev, review by @talex5)
 
+- http: `Header.clean_dup` groups duplicate fields in a hash table and
+  joins each list once. Field names are compared case-insensitively.
+
 - cohttp: the Accept header lexer builds a quoted string in linear time.
   It used to take time quadratic in the number of escaped quotes, and also
   returned the parts of a quoted string that contains an escaped quote in
