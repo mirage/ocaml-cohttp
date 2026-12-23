@@ -73,8 +73,16 @@ struct
         t.pos_fill <- t.pos_fill + count;
         `Ok
 
+  (* Count the CRLF in the 16 KiB limit. The fragments below exclude LF,
+     so there must still be room for one byte. *)
+  let max_line_length = 16 * 1024
+
+  let check_line_length buffered len =
+    if len >= max_line_length - buffered then failwith "HTTP line too long"
+
   let get_line t idx =
     let len = idx - t.pos_read in
+    check_line_length 0 len;
     if len >= 1 && Char.equal (Bytes.unsafe_get t.buf (idx - 1)) '\r' then (
       let res =
         let len = len - 1 in
@@ -84,11 +92,6 @@ struct
       Some res)
     else None
 
-  let get_line_buf t buf idx =
-    let len = idx - t.pos_read in
-    Buffer.add_subbytes buf t.buf t.pos_read len;
-    drop t (len + 1)
-
   let rec read_line_slow t reader buf =
     if length t = 0 then
       refill t reader >>= function
@@ -96,19 +99,20 @@ struct
       | `Eof -> IO.return `Eof
     else
       let idx = index t '\n' in
+      let len = if idx = -1 then length t else idx - t.pos_read in
+      check_line_length (Buffer.length buf) len;
+      Buffer.add_subbytes buf t.buf t.pos_read len;
       if idx > -1 then (
-        get_line_buf t buf idx;
+        drop t (len + 1);
         IO.return `Ok)
-      else
-        let len = length t in
-        Buffer.add_subbytes buf t.buf t.pos_read len;
+      else (
         drop t len;
-        read_line_slow t reader buf
+        read_line_slow t reader buf)
 
   let read_line t reader =
     let idx = index t '\n' in
     if idx = -1 then
-      let buf = Buffer.create (length t + 1) in
+      let buf = Buffer.create (min max_line_length (length t + 1)) in
       read_line_slow t reader buf >>| function
       | `Eof -> None
       | `Ok ->
