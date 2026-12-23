@@ -45,6 +45,10 @@ depends: [
   "ipaddr"
   "odoc" {with-doc}
 ]
+depopts: ["async_ssl"]
+conflicts: [
+  "async_ssl" {< "v0.17.0"}
+]
 dev-repo: "git+https://github.com/mirage/ocaml-cohttp.git"
 x-maintenance-intent: ["(latest)"]
 build: [

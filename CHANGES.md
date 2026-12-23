@@ -58,6 +58,10 @@
   or negative. Such clients used to loop forever on non-empty response
   bodies. (#1178 @avsm)
 
+- cohttp-async: the default HTTPS client verifies that the peer certificate
+  matches the requested host. A caller-provided `ssl_config` still controls
+  its own verification policy. TLS support requires async_ssl v0.17 or later.
+
 - cohttp-async: the internal `Client.read_response` now resolves to
   `(response, pipe, finished)` instead of `(response, pipe)`. The internal
   `Server.read_body` now returns `(body, finished)` instead of `body`.

@@ -30,9 +30,7 @@ module Net = struct
           match (Uri.scheme uri, ssl_config) with
           | Some "https", Some config -> `OpenSSL (addr, port, config)
           | Some "https", None ->
-              let config =
-                Conduit_async.V2.Ssl.Config.create ~hostname:host ()
-              in
+              let config = Client_tls.config ~hostname:host in
               `OpenSSL (addr, port, config)
           | _ -> `TCP (addr, port)))
     >>= fun mode ->
