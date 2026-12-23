@@ -43,6 +43,10 @@
   Previously it returned `Done`, making a truncated body look complete.
   Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
 
+- `read_body_chunk` in cohttp and `Context.read_body` and
+  `Context.discard_body` in cohttp-server-lwt-unix now fail with `Failure`
+  if the input ends before the declared `Content-Length`.
+
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
