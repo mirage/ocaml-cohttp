@@ -23,6 +23,10 @@
   The parser also rejects control characters in the method or request target
   and LF or NUL in header values. (#1156, #1182 @avsm)
 
+- `Http.Private.Parser.parse_request` returns `Error (Msg _)` for a request
+  method that is not a token, such as an empty method or `G(T`. Servers used
+  to pass these to the handler. (@avsm)
+
 - `Http.Private.Parser.parse_request` returns `Error (Msg _)` for requests
   with both `Transfer-Encoding` and `Content-Length`, repeated or invalid
   `Content-Length` fields, or a transfer coding list that does not end in

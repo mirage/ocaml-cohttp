@@ -1041,9 +1041,14 @@ module Parser = struct
     Source.advance source (pos + 1);
     res
 
+  let is_token s =
+    let rec loop i = i = String.length s || (is_tchar s.[i] && loop (i + 1)) in
+    s <> "" && loop 0
+
   let meth source =
-    let token = token source in
-    Method.of_string token
+    match Method.of_string (token source) with
+    | `Other s when not (is_token s) -> raise_notrace (Msg "Invalid method")
+    | meth -> meth
 
   let version_source source =
     string "HTTP/1." source;
