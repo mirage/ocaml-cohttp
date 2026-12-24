@@ -61,6 +61,12 @@
   Previously it returned `Done`, making a truncated body look complete.
   Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
 
+- cohttp: `read_body_chunk` also raises `Failure` if the trailer section of a
+  chunked body has a line that does not end in CRLF, or lacks its final empty
+  line. It used to return `Done`, and a server then read the bytes after a
+  line that ends in a bare LF as another request. A body whose sender closes
+  the connection straight after the last chunk is now an error. (@avsm)
+
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)

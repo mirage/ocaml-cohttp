@@ -472,13 +472,20 @@ let check_malformed name body =
 
 let chunked_body_valid () =
   let reader = chunked_body_reader "5\r\nhello\r\n0\r\n\r\n" in
-  Alcotest.(check (list string)) "chunks" [ "hello" ] (read_chunks reader)
+  Alcotest.(check (list string)) "chunks" [ "hello" ] (read_chunks reader);
+  let reader = chunked_body_reader "5\r\nhello\r\n0\r\na: b\r\n\r\n" in
+  Alcotest.(check (list string)) "trailer" [ "hello" ] (read_chunks reader)
 
 let chunked_body_malformed () =
   check_malformed "invalid chunk size" "zz\r\nGET /smuggled HTTP/1.1\r\n\r\n";
   check_malformed "no CRLF after chunk data" "5\r\nhelloXX\r\n0\r\n\r\n";
   check_malformed "end of input in chunk data" "a\r\nhello";
-  check_malformed "end of input before last chunk" "5\r\nhello\r\n"
+  check_malformed "end of input before last chunk" "5\r\nhello\r\n";
+  check_malformed "end of input after last chunk" "5\r\nhello\r\n0\r\n";
+  check_malformed "end of input in trailer" "0\r\na: b\r\n";
+  check_malformed "trailer line without CR"
+    "0\r\na: b\nGET /smuggled HTTP/1.1\r\n\r\n";
+  check_malformed "last line without CR" "0\r\n\nGET /smuggled HTTP/1.1\r\n\r\n"
 
 let () =
   Alcotest.run "test_request"

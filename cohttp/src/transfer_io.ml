@@ -32,17 +32,20 @@ module Make (IO : S.IO) = struct
       let len = min size max_read_len in
       read ic (Int64.to_int len)
 
-    let rec junk_until_empty_line ic =
-      read_line ic >>= function
-      | None | Some "" -> return Done
-      | Some _trailer -> junk_until_empty_line ic
-
     (* A malformed or truncated chunked body is an error rather than the end
        of the body, so that the rest of the stream is not read as the next
        message. [remaining] becomes negative so that later reads fail too. *)
     let fail ~remaining msg =
       remaining := -1L;
       failwith ("Malformed chunked body: " ^ msg)
+
+    (* [None] is the end of input or a line that does not end in CRLF. What
+       follows such a line must not be read as the next message. *)
+    let rec junk_until_empty_line ~remaining ic =
+      read_line ic >>= function
+      | None -> fail ~remaining "invalid or missing trailer line"
+      | Some "" -> return Done
+      | Some _trailer -> junk_until_empty_line ~remaining ic
 
     let read ~remaining ic () =
       (* read between 0 and 32Kbytes of a chunk *)
@@ -72,7 +75,7 @@ module Make (IO : S.IO) = struct
             | Error (Msg msg) -> fail ~remaining msg
             | Ok (0L, _consumed) ->
                 (* TODO: Trailer header support *)
-                junk_until_empty_line ic
+                junk_until_empty_line ~remaining ic
             | Ok (count, _consumed) -> (
                 remaining := count;
                 read_chunk_fragment () >>= function
