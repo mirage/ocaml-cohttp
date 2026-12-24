@@ -143,6 +143,25 @@ let read_status_codes () =
   check "too long" (Error "Malformed response status: 2000")
     "HTTP/1.1 2000 OK\r\n\r\n"
 
+let response_header_limit () =
+  let response size =
+    let prefix = "HTTP/1.1 200 OK\r\nX: " in
+    prefix ^ String.make (size - String.length prefix - 4) 'a' ^ "\r\n\r\n"
+  in
+  let check name expected raw =
+    Alcotest.(check (result int string)) name expected (read_status raw)
+  in
+  let limit = 16 * 1024 in
+  let too_large = Error "Response header too large" in
+  check "body excluded" (Ok 200) (response limit ^ String.make limit 'b');
+  check "final CRLF included" too_large (response (limit + 1));
+  check "many short lines" too_large
+    ("HTTP/1.1 200 OK\r\n"
+    ^ String.concat "" (List.init 3000 (fun _ -> "X: a\r\n"))
+    ^ "\r\n");
+  check "long status line" too_large
+    ("HTTP/1.1 200 " ^ String.make limit 'a' ^ "\r\n\r\n")
+
 let read_malformed_header () =
   let ic =
     String_io.open_in
@@ -205,6 +224,7 @@ let () =
       ( "Parsing",
         [
           ("fixed-length body", `Quick, fixed_body);
+          ("response header limit", `Quick, response_header_limit);
           ("status codes", `Quick, read_status_codes);
           ("malformed header", `Quick, read_malformed_header);
         ] );

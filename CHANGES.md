@@ -50,6 +50,11 @@
   value, path or domain contains `;`, CR, LF or NUL. These characters could
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
+- `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
+  when the status line and headers together exceed 16 KiB, counting all
+  CRLFs. This also bounds the memory used by many short header lines.
+  Discard the connection after this error. (@avsm)
+
 - cohttp: `Response.read` returns `` `Invalid `` if the status code
   is not three decimal digits or a header line has no colon. Previously,
   a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and

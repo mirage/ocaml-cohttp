@@ -26,19 +26,6 @@ let get_proxy uri =
       | Some (Proxy.Direct _) as proxy -> proxy
       | Some (Proxy.Tunnel p) -> Some (Proxy.Tunnel (headers, p)))
 
-(* The client starts with a fresh input for each response. Unlike requests,
-   responses are parsed a line at a time, so also bound their total size.
-   Body readers use the ordinary IO module and can stream any number of bytes. *)
-module Response_head = Cohttp.Response.Private.Make (struct
-  include Io.IO
-
-  let read_line input =
-    let line = read_line input in
-    if Eio.Buf_read.consumed_bytes input > Io.max_header_size then
-      raise Eio.Buf_read.Buffer_limit_exceeded;
-    line
-end)
-
 let call_on_socket ~sw ?headers ?body ?(chunked = false) meth uri socket =
   let body_length =
     if chunked then None
@@ -69,7 +56,7 @@ let call_on_socket ~sw ?headers ?body ?(chunked = false) meth uri socket =
       request output
   in
   let input = Io.input socket in
-  match Response_head.read input with
+  match Io.Response.read input with
   | exception Eio.Buf_read.Buffer_limit_exceeded ->
       failwith "Response header too large"
   | `Eof -> failwith "connection closed by peer"
