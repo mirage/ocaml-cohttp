@@ -2,7 +2,7 @@ let src = Logs.Src.create "cohttp.eio.io" ~doc:"Cohttp Eio IO module"
 
 module Logs = (val Logs.src_log src : Logs.LOG)
 
-let max_header_size = Cohttp.Private.Header_io.max_header_size
+let max_header_size = 16 * 1024
 let input socket = Eio.Buf_read.of_flow ~max_size:max_header_size socket
 
 module IO = struct

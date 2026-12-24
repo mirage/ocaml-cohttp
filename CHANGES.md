@@ -35,10 +35,10 @@
   adding any bytes, causing the reader to loop forever on `cohttp-mirage`
   and `cohttp-server-lwt-unix`. (#1180 @avsm)
 
-- cohttp-eio limits the start line and headers of each request or response
-  to 16 KiB in total. The server replies with `400 Bad Request` for larger
-  requests. The client raises `Failure "Response header too large"` for
-  larger response headers. This limit excludes the body. (@avsm)
+- cohttp-eio limits the request line and headers of each request to 16 KiB in
+  total, and the server replies with `400 Bad Request` to larger requests. The
+  client raises `Failure "Response header too large"` if the status line or
+  the headers of a response exceed 16 KiB. The body is not limited. (@avsm)
 
 - The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
   `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
@@ -51,9 +51,9 @@
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
-  when the status line and headers together exceed 16 KiB, counting all
-  CRLFs. This also bounds the memory used by many short header lines.
-  Discard the connection after this error. (@avsm)
+  when the header lines together exceed 16 KiB, counting all CRLFs. This
+  bounds the memory used by many short header lines. The status line only has
+  the limit of a single line. Discard the connection after this error. (@avsm)
 
 - `Response.read` unfolds obsolete HTTP/1.1 response header continuations
   into the preceding value. A continuation before the first field is
