@@ -215,6 +215,10 @@ let reject_malformed_lines () =
       ("GET\r\nEvil: 1 / HTTP/1.1\r\n\r\n", request_line);
       ("GET\t/ HTTP/1.1\r\n\r\n", request_line);
       ("GET /\r\n\r\n", request_line);
+      (" / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("G(T / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("G\xffT / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("M-SEARCH / HTTP/1.1\r\n\r\n", "Ok");
       ("GET / HTTP/1.1\r\nX: a\nEvil: 1\r\n\r\n", "Invalid header value");
       ("GET / HTTP/1.1\r\nX: a\000b\r\n\r\n", "Invalid header value");
       ( "GET / HTTP/1.1\r\nHost: a\r\nfoo\r\n\r\n",
