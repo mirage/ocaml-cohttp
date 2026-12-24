@@ -21,6 +21,11 @@ module Private : sig
   val pipe_of_body :
     ('a -> Cohttp.Transfer.chunk Deferred.t) -> 'a -> string Pipe.Reader.t
 
+  val pipe_of_body_until_closed :
+    ('a -> Cohttp.Transfer.chunk Deferred.t) -> 'a -> string Pipe.Reader.t
+  (** Stop reading when the consumer closes the pipe. Use only on a connection
+      that will be closed with the pipe. *)
+
   val pipe_of_body_with_finished :
     ('a -> Cohttp.Transfer.chunk Deferred.t) ->
     'a ->
