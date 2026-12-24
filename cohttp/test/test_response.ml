@@ -203,6 +203,24 @@ let read_malformed_header () =
   | `Ok _ -> Alcotest.fail "a header line without a colon was accepted"
   | `Eof -> Alcotest.fail "unexpected end of input"
 
+let truncated_header () =
+  let head = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nX: a\r\n" in
+  let check name raw =
+    Alcotest.(check (result int string))
+      name (Error "Invalid or missing header line") (read_status raw)
+  in
+  check "after the status line" "HTTP/1.1 200 OK\r\n";
+  check "before the empty line" head;
+  Alcotest.(check (result int string))
+    "complete" (Ok 200)
+    (read_status (head ^ "\r\n"));
+  (* [parse] keeps the fields that it has read. *)
+  let module Header_io = Cohttp.Private.Header_io.Make (String_io.M) in
+  Alcotest.(check (list (pair string string)))
+    "parse"
+    [ ("X", "a b") ]
+    (Header.to_list (Header_io.parse (String_io.open_in "X: a\r\n b\r\n")))
+
 let fixed_body () =
   let reader length data =
     let response = Response.make ~encoding:(Fixed length) () in
@@ -255,5 +273,6 @@ let () =
           ("status codes", `Quick, read_status_codes);
           ("folded response headers", `Quick, folded_response_headers);
           ("malformed header", `Quick, read_malformed_header);
+          ("truncated header", `Quick, truncated_header);
         ] );
     ]

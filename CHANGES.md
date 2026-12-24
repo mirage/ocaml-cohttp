@@ -68,6 +68,11 @@
   into the preceding value. A continuation before the first field is
   invalid. Request parsing still rejects folded lines. (#1033, #1038 @avsm)
 
+- `Response.read` returns `` `Invalid "Invalid or missing header line" `` when
+  the input ends before the empty line that ends the headers, or when a header
+  line does not end in CRLF. It used to return the headers read so far, and
+  the clients reported a response cut short as a success. (@avsm)
+
 - cohttp: `Response.read` returns `` `Invalid `` if the status code
   is not three decimal digits or a new field has no colon. Previously,
   a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and

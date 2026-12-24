@@ -40,7 +40,11 @@ module Make (IO : S.IO) = struct
     read_line ic >>= function
     | Some line when String.length line + 2 > remaining ->
         return (Error (headers, "Response header too large"))
-    | None | Some "" -> return (Ok (add_field headers pending))
+    | Some "" -> return (Ok (add_field headers pending))
+    | None ->
+        (* The end of input, or a line that does not end in CRLF. *)
+        return
+          (Error (add_field headers pending, "Invalid or missing header line"))
     | Some line -> (
         let remaining = remaining - String.length line - 2 in
         (* RFC 9112 section 5.2: unfold response fields before interpreting them. *)
