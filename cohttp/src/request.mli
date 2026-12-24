@@ -35,5 +35,8 @@ module Make (IO : S.IO) : S.Http_io with type t = t and module IO = IO
 [@@deprecated "This functor is not part of the public API."]
 
 module Private : sig
+  val expects_continue : t -> bool
+  (** Whether the server should send [100 Continue] before reading the body. *)
+
   module Make (IO : S.IO) : S.Http_io with type t = t and module IO = IO
 end
