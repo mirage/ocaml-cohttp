@@ -433,9 +433,58 @@ let test_expect_continue uri =
           Lwt_io.read_line ic >|= fun status ->
           assert_equal ~printer:Fun.id "HTTP/1.1 204 No Content" status))
 
+(* The connection is closed when a response body cannot be read to its end, and
+ * the calls that wait for it fail. The connection used to stay open, and the
+ * calls used to never resolve. *)
+let test_body_failure () =
+  let serve socket response =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    let buf = Bytes.create 4096 in
+    Lwt_unix.read fd buf 0 4096 >>= fun _ ->
+    Lwt_unix.write_string fd response 0 (String.length response) >>= fun _ ->
+    Lwt_unix.shutdown fd Unix.SHUTDOWN_SEND;
+    let rec to_close () =
+      Lwt_unix.read fd buf 0 4096 >>= function
+      | 0 -> Lwt_unix.close fd
+      | _ -> to_close ()
+    in
+    to_close ()
+  in
+  let check socket endp framing =
+    let server = serve socket ("HTTP/1.1 200 OK\r\n" ^ framing) in
+    Connection.connect ~persistent:true endp >>= fun connection ->
+    let first = Connection.call connection `GET Uri.empty in
+    let second = Connection.call connection `GET Uri.empty in
+    let fails call =
+      Lwt.try_bind call
+        (fun () -> assert_failure "the call succeeded")
+        (function Failure _ -> Lwt.return_unit | e -> Lwt.reraise e)
+    in
+    fails (fun () -> first >>= fun (_, body) -> Body.drain_body body)
+    >>= fun () ->
+    fails (fun () -> second >|= ignore) >>= fun () ->
+    server >|= fun () ->
+    assert_bool "connection closed" (Connection.is_closed connection)
+  in
+  reset_server () >>= fun (socket, uri) ->
+  Lwt_unix.listen socket 8;
+  Connection.Net.resolve ~ctx:(Lazy.force Connection.Net.default_ctx) uri
+  >>= fun endp ->
+  Lwt.finalize
+    (fun () ->
+      Lwt_unix.with_timeout 5. (fun () ->
+          Lwt_list.iter_s (check socket endp)
+            [
+              "Content-Length: 9\r\n\r\nabc";
+              "Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+              "Transfer-Encoding: chunked\r\n\r\nzz\r\n";
+            ]))
+    (fun () -> Lwt_unix.close socket)
+
 let tests uri =
   [
     ("expect continue", fun () -> test_expect_continue uri);
+    ("body failure", test_body_failure);
     ("failure without cache", fun () -> test_no_cache_failure uri);
     ("reset without cache", test_no_cache_reset);
     ("connection failure with cache", test_cache_connection_failure);
