@@ -186,6 +186,39 @@ let client_body_closed_early () =
   | `Result body -> assert_equal ~printer:Fn.id "second" body
   | `Timeout -> assert_failure "second request did not complete"
 
+let one_shot_body_closed_early () =
+  let disconnected = Ivar.create () in
+  Async_unix.Tcp.Server.create ~on_handler_error:`Raise
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun _ rd wr ->
+      read_head rd [] >>= fun _ ->
+      Async_unix.Writer.write wr
+        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n12345";
+      Async_unix.Writer.flushed wr >>= fun () ->
+      (* Do not send the rest. The client must close without draining. *)
+      Async_unix.Reader.contents rd >>| fun _ -> Ivar.fill_exn disconnected ())
+  >>= fun server ->
+  let port = Async_unix.Tcp.Server.listening_on server in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  let errors = ref [] in
+  Async_unix.Clock.with_timeout (span_ms 5000.)
+    (Monitor.try_with
+       ~rest:(`Call (fun exn -> errors := exn :: !errors))
+       (fun () ->
+         Client.get uri >>= fun (_, body) ->
+         let pipe = Body.to_pipe body in
+         Pipe.read pipe >>= function
+         | `Eof -> assert_failure "missing body"
+         | `Ok _ ->
+             Pipe.close_read pipe;
+             Ivar.read disconnected))
+  >>= fun result ->
+  Async_unix.Tcp.Server.close server >>= fun () ->
+  Async_unix.Scheduler.yield () >>| fun () ->
+  match (result, !errors) with
+  | `Timeout, _ -> assert_failure "client did not close the socket"
+  | `Result (Error exn), _ | _, exn :: _ -> raise exn
+  | `Result (Ok ()), [] -> ()
+
 let head_without_body () =
   Async_unix.Tcp.Server.create ~on_handler_error:`Raise
     Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun _ rd wr ->
@@ -203,6 +236,7 @@ let head_without_body () =
 
 let body_closed_early =
   [
+    ("one-shot response closed early", one_shot_body_closed_early);
     ("HEAD length is metadata", head_without_body);
     ("server request body closed early", server_body_closed_early);
     ("client response body closed early", client_body_closed_early);

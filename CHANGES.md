@@ -120,6 +120,11 @@
   its whitespace. For an empty or whitespace-only value, the scan used to
   run on into the rest of the buffer. Parsed values are unchanged. (@avsm)
 
+- cohttp-async: closing the response pipe from `Client.get` or
+  `Client.request` stops the transfer without raising an exception in
+  the monitor. Reusable connections still drain the body before the next
+  request. (#1161 @balat @avsm)
+
 - The cohttp-async and cohttp-eio clients return an empty body for HEAD
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
