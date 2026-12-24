@@ -124,6 +124,8 @@
   `Client.request` stops the transfer without raising an exception in
   the monitor. Reusable connections still drain the body before the next
   request. (#1161 @balat @avsm)
+  
+- Fix docs for `Cohttp.Generic.Client.BASE.call`. (#1188 @talex5 @avsm)
 
 - The cohttp-async and cohttp-eio clients return an empty body for HEAD
   responses even when `Content-Length` is positive. They preserve the
