@@ -410,8 +410,32 @@ let test_unknown_persistence_body_failure uri =
   Lwt_unix.sleep 0.1 >|= fun () ->
   assert_equal ~printer:string_of_int 1 !finalised
 
+let test_expect_continue uri =
+  let port = Option.get (Uri.port uri) in
+  let addr = Unix.ADDR_INET (Unix.inet_addr_loopback, port) in
+  Lwt_unix.with_timeout 5. (fun () ->
+      Lwt_io.with_connection addr (fun (ic, oc) ->
+          Lwt_io.write oc
+            "PUT /continue HTTP/1.1\r\n\
+             Host: localhost\r\n\
+             Expect: 100-Continue\r\n\
+             Content-Length: 3\r\n\
+             Connection: close\r\n\
+             \r\n"
+          >>= fun () ->
+          Lwt_io.flush oc >>= fun () ->
+          Lwt_io.read_line ic >>= fun status ->
+          assert_equal ~printer:Fun.id "HTTP/1.1 100 Continue" status;
+          Lwt_io.read_line ic >>= fun line ->
+          assert_equal "" line;
+          Lwt_io.write oc "abc" >>= fun () ->
+          Lwt_io.flush oc >>= fun () ->
+          Lwt_io.read_line ic >|= fun status ->
+          assert_equal ~printer:Fun.id "HTTP/1.1 204 No Content" status))
+
 let tests uri =
   [
+    ("expect continue", fun () -> test_expect_continue uri);
     ("failure without cache", fun () -> test_no_cache_failure uri);
     ("reset without cache", test_no_cache_reset);
     ("connection failure with cache", test_cache_connection_failure);

@@ -50,8 +50,17 @@
   value, path or domain contains `;`, CR, LF or NUL. These characters could
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
+- `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
+  when the status line and headers together exceed 16 KiB, counting all
+  CRLFs. This also bounds the memory used by many short header lines.
+  Discard the connection after this error. (@avsm)
+
+- `Response.read` unfolds obsolete HTTP/1.1 response header continuations
+  into the preceding value. A continuation before the first field is
+  invalid. Request parsing still rejects folded lines. (#1033, #1038 @avsm)
+
 - cohttp: `Response.read` returns `` `Invalid `` if the status code
-  is not three decimal digits or a header line has no colon. Previously,
+  is not three decimal digits or a new field has no colon. Previously,
   a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and
   a missing colon caused subsequent headers to be read as the body.
   (#1032, #1174, #1179 @avsm)
@@ -107,11 +116,24 @@
 
 ### Other fixes
 
+- The HTTP request parser stays inside the header value when trimming
+  its whitespace. For an empty or whitespace-only value, the scan used to
+  run on into the rest of the buffer. Parsed values are unchanged. (@avsm)
+
+- cohttp-async: closing the response pipe from `Client.get` or
+  `Client.request` stops the transfer without raising an exception in
+  the monitor. Reusable connections still drain the body before the next
+  request. (#1161 @balat @avsm)
+  
 - Fix docs for `Cohttp.Generic.Client.BASE.call`. (#1188 @talex5 @avsm)
 
 - The cohttp-async and cohttp-eio clients return an empty body for HEAD
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
+
+- The Lwt and Async servers send `100 Continue` before reading an HTTP/1.1
+  request body when the client sends `Expect: 100-continue`. A client
+  waiting for permission to send the body could previously hang. (#979 @avsm)
 
 - `Http.Header.clean_dup` avoids repeated scans and string copies on large
   header lists by grouping fields in a hash table and joining each list
@@ -192,9 +214,9 @@
   on the loopback interface only, like `eio_server` and
   `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
 
-- cohttp-lwt: the client skips interim 1xx responses, such as `100 Continue`
-  or `103 Early Hints`, and waits for the final response to the request.
-  `101 Switching Protocols` is still returned as the response. (@avsm)
+- The Lwt, Async and Eio clients skip interim 1xx responses, such as
+  `100 Continue` or `103 Early Hints`, and wait for the final response.
+  They still return `101 Switching Protocols` as the response. (@avsm)
 
 - cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
   `Content-Length` it announced, which is the size of the file when it was

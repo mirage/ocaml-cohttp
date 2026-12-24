@@ -58,6 +58,13 @@ let handle_client handle_request sock rd wr =
           Io.Request.read rd >>= function
           | `Eof | `Invalid _ -> Deferred.unit
           | `Ok req -> (
+              (if Cohttp.Request.Private.expects_continue req then
+                 Io.Response.write_header
+                   (Http.Response.make ~status:`Continue ())
+                   wr
+                 >>= fun () -> Writer.flushed wr
+               else Deferred.unit)
+              >>= fun () ->
               let req_body, req_body_read = read_body req rd in
               handle_request ~body:req_body sock req >>= function
               | `Expert (res, handler) ->

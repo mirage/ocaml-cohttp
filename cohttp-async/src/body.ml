@@ -59,26 +59,35 @@ let write_body write_body (body : t) writer =
   | `Strings sl -> Deferred.List.iter ~how:`Sequential sl ~f:(write_body writer)
   | `Pipe p -> Pipe.iter p ~f:(write_body writer)
 
+let transfer ~drain_on_close read_chunk ic writer =
+  Deferred.repeat_until_finished () (fun () ->
+      if (not drain_on_close) && Pipe.is_closed writer then
+        return (`Finished ())
+      else
+        read_chunk ic >>= function
+        | Cohttp.Transfer.Chunk buf ->
+            Pipe.write_when_ready writer ~f:(fun write -> write buf)
+            >>| fun _ -> `Repeat ()
+        | Final_chunk buf ->
+            Pipe.write_when_ready writer ~f:(fun write -> write buf)
+            >>| fun _ -> `Finished ()
+        | Done -> return (`Finished ()))
+
 let pipe_of_body read_chunk ic =
-  Pipe.create_reader ~close_on_exception:false (fun writer ->
-      Deferred.repeat_until_finished () (fun () ->
-          read_chunk ic >>= function
-          | Cohttp.Transfer.Chunk buf ->
-              (* Even if [writer] has been closed, the loop must continue reading
-               * from the input channel to ensure that it is left in a proper state
-               * for the next request to be processed (in the case of keep-alive).
-               *
-               * The only case where [writer] will be closed is when
-               * [Pipe.close_read] has been called on its read end. This could be
-               * done by a request handler to signal that it does not need to
-               * inspect the remainder of the body to fulfill the request.
-               *)
-              Pipe.write_when_ready writer ~f:(fun write -> write buf)
-              >>| fun _ -> `Repeat ()
-          | Final_chunk buf ->
-              Pipe.write_when_ready writer ~f:(fun write -> write buf)
-              >>| fun _ -> `Finished ()
-          | Done -> return (`Finished ())))
+  (* Keep-alive connections must drain the body before the next message. *)
+  Pipe.create_reader ~close_on_exception:false
+    (transfer ~drain_on_close:true read_chunk ic)
+
+let pipe_of_body_until_closed read_chunk ic =
+  Pipe.create_reader ~close_on_exception:true (fun writer ->
+      (* Closing a one-shot response closes the socket, which can interrupt a
+         read already in progress. Propagate errors while the pipe is open. *)
+      Monitor.try_with (fun () ->
+          transfer ~drain_on_close:false read_chunk ic writer)
+      >>| function
+      | Ok () -> ()
+      | Error _ when Pipe.is_closed writer -> ()
+      | Error exn -> raise exn)
 
 let pipe_of_body_with_finished read_chunk ic =
   let finished = Ivar.create () in
@@ -94,6 +103,7 @@ let pipe_of_body_with_finished read_chunk ic =
 module Private = struct
   let write_body = write_body
   let pipe_of_body = pipe_of_body
+  let pipe_of_body_until_closed = pipe_of_body_until_closed
   let pipe_of_body_with_finished = pipe_of_body_with_finished
   let disable_chunked_encoding = disable_chunked_encoding
   let drain = drain

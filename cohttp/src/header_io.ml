@@ -21,27 +21,49 @@ let split_header str =
   | [ x; y ] -> [ x; String.trim y ]
   | x -> x
 
+let max_header_size = 16 * 1024
+
 module Make (IO : S.IO) = struct
   open IO
   module Transfer_IO = Transfer_io.Make (IO)
 
-  (* consume also trailing "^\r\n$" line *)
-  let rec parse_headers ic headers =
+  let add_field headers = function
+    | None -> headers
+    | Some (name, [ value ]) -> Header.add headers name value
+    | Some (name, parts) ->
+        Header.add headers name
+          (String.trim (String.concat " " (List.rev parts)))
+
+  let rec parse_headers ic remaining headers pending =
     read_line ic >>= function
-    | Some "" | None -> return (Ok headers)
+    | Some line when String.length line + 2 > remaining ->
+        return (Error (headers, "Response header too large"))
+    | None | Some "" -> return (Ok (add_field headers pending))
     | Some line -> (
-        match split_header line with
-        | [ hd; tl ] -> parse_headers ic (Header.add headers hd tl)
-        | _ -> return (Error (headers, line)))
+        let remaining = remaining - String.length line - 2 in
+        (* RFC 9112 section 5.2: unfold response fields before interpreting them. *)
+        if line.[0] = ' ' || line.[0] = '\t' then
+          match pending with
+          | None -> return (Error (headers, "Unexpected header continuation"))
+          | Some (name, parts) ->
+              parse_headers ic remaining headers
+                (Some (name, String.trim line :: parts))
+        else
+          let headers = add_field headers pending in
+          match split_header line with
+          | [ name; value ] ->
+              parse_headers ic remaining headers (Some (name, [ value ]))
+          | _ -> return (Error (headers, "Malformed header line: " ^ line)))
 
   let parse ic =
-    parse_headers ic (Header.init ()) >>= function
+    parse_headers ic max_int (Header.init ()) None >>= function
     | Ok headers | Error (headers, _) -> return headers
 
-  let read ic =
-    parse_headers ic (Header.init ()) >>= function
+  let read_with_limit ~max_bytes ic =
+    parse_headers ic max_bytes (Header.init ()) None >>= function
     | Ok headers -> return (`Ok headers)
-    | Error (_, line) -> return (`Invalid ("Malformed header line: " ^ line))
+    | Error (_, msg) -> return (`Invalid msg)
 
+  let read ic = read_with_limit ~max_bytes:max_header_size ic
   let write headers oc = IO.write oc (Header.to_string headers)
 end

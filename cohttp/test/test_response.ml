@@ -143,6 +143,51 @@ let read_status_codes () =
   check "too long" (Error "Malformed response status: 2000")
     "HTTP/1.1 2000 OK\r\n\r\n"
 
+let response_header_limit () =
+  let response size =
+    let prefix = "HTTP/1.1 200 OK\r\nX: " in
+    prefix ^ String.make (size - String.length prefix - 4) 'a' ^ "\r\n\r\n"
+  in
+  let check name expected raw =
+    Alcotest.(check (result int string)) name expected (read_status raw)
+  in
+  let limit = 16 * 1024 in
+  let too_large = Error "Response header too large" in
+  check "body excluded" (Ok 200) (response limit ^ String.make limit 'b');
+  check "final CRLF included" too_large (response (limit + 1));
+  check "many short lines" too_large
+    ("HTTP/1.1 200 OK\r\n"
+    ^ String.concat "" (List.init 3000 (fun _ -> "X: a\r\n"))
+    ^ "\r\n");
+  check "long status line" too_large
+    ("HTTP/1.1 200 " ^ String.make limit 'a' ^ "\r\n\r\n")
+
+let folded_response_headers () =
+  let ic =
+    String_io.open_in
+      "HTTP/1.1 200 OK\r\n\
+       X: one\r\n\
+      \  two\r\n\
+       \tthree: four\r\n\
+       Y: last\r\n\
+      \ end\r\n\
+       \r\n"
+  in
+  (match Response_io.read ic with
+  | `Ok response ->
+      Alcotest.(check (list (pair string string)))
+        "unfold values"
+        [ ("X", "one two three: four"); ("Y", "last end") ]
+        (Header.to_list (Response.headers response))
+  | _ -> Alcotest.fail "folded response rejected");
+  Alcotest.(check (result int string))
+    "orphan continuation" (Error "Unexpected header continuation")
+    (read_status "HTTP/1.1 200 OK\r\n X: value\r\n\r\n");
+  Alcotest.(check (result int string))
+    "count whitespace before unfolding" (Error "Response header too large")
+    (read_status
+       ("HTTP/1.1 200 OK\r\nX: a\r\n" ^ String.make 16360 ' ' ^ "b\r\n\r\n"))
+
 let read_malformed_header () =
   let ic =
     String_io.open_in
@@ -205,7 +250,9 @@ let () =
       ( "Parsing",
         [
           ("fixed-length body", `Quick, fixed_body);
+          ("response header limit", `Quick, response_header_limit);
           ("status codes", `Quick, read_status_codes);
+          ("folded response headers", `Quick, folded_response_headers);
           ("malformed header", `Quick, read_malformed_header);
         ] );
     ]

@@ -43,8 +43,14 @@ module Net = struct
     (Input_channel.create r, w)
 end
 
-let read_response ~meth ic =
-  Io.Response.read ic >>| function
+let rec read_final_response ic =
+  Io.Response.read ic >>= function
+  | `Ok res when Cohttp.Response.Private.is_interim res ->
+      read_final_response ic
+  | result -> return result
+
+let read_response ~persistent ~meth ic =
+  read_final_response ic >>| function
   | `Eof -> failwith "Connection closed by remote host"
   | `Invalid reason -> failwith reason
   (* Content-Length on a HEAD response describes the corresponding GET. *)
@@ -56,8 +62,15 @@ let read_response ~meth ic =
           (* Build a response pipe for the body *)
           let reader = Io.Response.make_body_reader res ic in
           let pipe, finished =
-            Body.Private.pipe_of_body_with_finished Io.Response.read_body_chunk
-              reader
+            if persistent then
+              Body.Private.pipe_of_body_with_finished
+                Io.Response.read_body_chunk reader
+            else
+              let pipe =
+                Body.Private.pipe_of_body_until_closed
+                  Io.Response.read_body_chunk reader
+              in
+              (pipe, Pipe.closed pipe)
           in
           (res, pipe, finished)
       | `No ->
@@ -74,7 +87,8 @@ let request ?interrupt ?ssl_config ?uri ?(body = `Empty) req =
           Body.Private.write_body Io.Request.write_body body writer)
         req oc
       >>= fun () ->
-      read_response ~meth:(Http.Request.meth req) ic >>| fun (resp, body, _) ->
+      read_response ~persistent:false ~meth:(Http.Request.meth req) ic
+      >>| fun (resp, body, _) ->
       don't_wait_for
         ( Pipe.closed body >>= fun () ->
           Deferred.all_unit [ Input_channel.close ic; Writer.close oc ] );
@@ -118,7 +132,7 @@ module Connection = struct
             Body.Private.write_body Io.Request.write_body body writer)
           req oc
         >>= fun () ->
-        read_response ~meth:(Http.Request.meth req) ic
+        read_response ~persistent:true ~meth:(Http.Request.meth req) ic
         >>= fun (resp, body, finished) ->
         Ivar.fill_exn res (resp, `Pipe body);
         (* block starting any more requests until the consumer has finished

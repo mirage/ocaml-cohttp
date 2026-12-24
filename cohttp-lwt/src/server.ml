@@ -140,6 +140,11 @@ module Make (IO : S.IO) = struct
         spec.conn_closed conn;
         Lwt.return_unit
     | `Ok req -> (
+        (if Cohttp.Request.Private.expects_continue req then
+           Response.write_header (Http.Response.make ~status:`Continue ()) oc
+           >>= fun () -> IO.flush oc
+         else Lwt.return_unit)
+        >>= fun () ->
         let body = read_body ic req in
         handle_request spec.callback conn req body >>= function
         | `Response (res, body) ->
