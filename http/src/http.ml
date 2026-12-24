@@ -937,33 +937,6 @@ module Parser = struct
              pos len);
       String.sub t.buffer (t.pos + pos) len
 
-    let[@inline always] is_space = function
-      | ' ' | '\012' | '\n' | '\r' | '\t' -> true
-      | _ -> false
-
-    let[@inline always] to_string_trim t ~pos ~len =
-      if
-        pos < 0
-        || t.pos + pos >= t.upper_bound
-        || len < 0
-        || t.pos + pos + len > t.upper_bound
-      then
-        invalid_arg
-          (Format.asprintf
-             "Http_parser.Source.substring: Index out of bounds., Requested \
-              off: %d, len: %d"
-             pos len);
-      let last = ref (t.pos + pos + len - 1) in
-      let pos = ref (t.pos + pos) in
-      while is_space (String.unsafe_get t.buffer !pos) do
-        incr pos
-      done;
-      while is_space (String.unsafe_get t.buffer !last) do
-        decr last
-      done;
-      let len = !last - !pos + 1 in
-      if len < 0 then "" else String.sub t.buffer !pos len
-
     let rec index_rec t ch idx len =
       if idx = len then -1
       else if String.unsafe_get t.buffer (t.pos + idx) = ch then idx
@@ -1079,7 +1052,7 @@ module Parser = struct
       else if Source.index_rec source '\000' 0 pos <> -1 then
         raise_notrace (Msg "Invalid header value")
       else
-        let v = Source.to_string_trim source ~pos:0 ~len:pos in
+        let v = String.trim (Source.to_string source ~pos:0 ~len:pos) in
         Source.advance_unsafe source pos;
         (key, v))
     else raise_notrace (Msg "Invalid Header Key")

@@ -123,6 +123,22 @@ let parse_at_offset () =
     ~here:[ [%here] ]
     ~expected_req ~expected_consumed:315 ~pos:304 more_requests
 
+let trim_header_values () =
+  List.iter
+    [ ("", ""); ("   ", ""); ("\t \t", ""); (" \tfoo\t bar \t", "foo\t bar") ]
+    ~f:(fun (value, expected) ->
+      let request = "GET / HTTP/1.1\r\nX:" ^ value ^ "\r\n\r\n" in
+      let len = String.length request in
+      let buf = "xx" ^ request ^ " trailing data" in
+      (match Parser.parse_request ~pos:2 ~len buf with
+      | Ok (req, _) ->
+          [%test_result: string option] ~expect:(Some expected)
+            (Http.Header.get (Http.Request.headers req) "x")
+      | Error _ -> failwith "Expected a complete request");
+      match Parser.parse_request ~pos:2 ~len:(len - 3) buf with
+      | Error Parser.Partial -> ()
+      | _ -> failwith "Expected a partial header line")
+
 let report_partial_parse () =
   let buf = req in
   let err =
@@ -325,6 +341,7 @@ let () =
           test_case "parse at offset" `Quick parse_at_offset;
           test_case "reject headers with invalid character in key" `Quick
             reject_headers_with_space_before_colon;
+          test_case "trim header values" `Quick trim_header_values;
           test_case "report partial parse" `Quick report_partial_parse;
           test_case "validate http version" `Quick validate_http_version;
           test_case "parse result notified offset of start of optional body"
