@@ -132,6 +132,10 @@
   was missing: a client could not find its end, and an empty chunk in a stream
   ended the body. (@balat)
 
+- cohttp-lwt: the client closes the connection when a response body is
+  truncated or malformed, and fails the other calls on that connection. The
+  connection used to stay open and those calls never resolved. (@avsm)
+
 - cohttp-lwt: when a connection fails, for instance because it cannot be
   opened or the server resets it before answering, its calls now fail with the
   error. They used to never resolve. The connection is also closed and removed
