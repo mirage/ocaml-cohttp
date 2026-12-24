@@ -107,6 +107,8 @@
 
 ### Other fixes
 
+- Fix docs for `Cohttp.Generic.Client.BASE.call`. (#1188 @talex5 @avsm)
+
 - The cohttp-async and cohttp-eio clients return an empty body for HEAD
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
