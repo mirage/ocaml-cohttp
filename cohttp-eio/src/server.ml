@@ -140,6 +140,11 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
           (Http.Response.make ~status:`Bad_request ())
           (Body.of_string e)
     | `Ok (request, body) ->
+        if Cohttp.Request.Private.expects_continue request then (
+          Io.Response.write_header
+            (Http.Response.make ~status:`Continue ())
+            output;
+          Eio.Buf_write.flush output);
         let () =
           try handler (conn, id) request body input output
           with Eio.Io (Eio.Net.E (Connection_reset _), _) ->
