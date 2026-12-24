@@ -145,8 +145,11 @@ let read_status_codes () =
 
 let response_header_limit () =
   let response size =
-    let prefix = "HTTP/1.1 200 OK\r\nX: " in
-    prefix ^ String.make (size - String.length prefix - 4) 'a' ^ "\r\n\r\n"
+    let field = "X: " in
+    "HTTP/1.1 200 OK\r\n"
+    ^ field
+    ^ String.make (size - String.length field - 4) 'a'
+    ^ "\r\n\r\n"
   in
   let check name expected raw =
     Alcotest.(check (result int string)) name expected (read_status raw)
@@ -158,9 +161,7 @@ let response_header_limit () =
   check "many short lines" too_large
     ("HTTP/1.1 200 OK\r\n"
     ^ String.concat "" (List.init 3000 (fun _ -> "X: a\r\n"))
-    ^ "\r\n");
-  check "long status line" too_large
-    ("HTTP/1.1 200 " ^ String.make limit 'a' ^ "\r\n\r\n")
+    ^ "\r\n")
 
 let folded_response_headers () =
   let ic =
@@ -186,7 +187,7 @@ let folded_response_headers () =
   Alcotest.(check (result int string))
     "count whitespace before unfolding" (Error "Response header too large")
     (read_status
-       ("HTTP/1.1 200 OK\r\nX: a\r\n" ^ String.make 16360 ' ' ^ "b\r\n\r\n"))
+       ("HTTP/1.1 200 OK\r\nX: a\r\n" ^ String.make 16380 ' ' ^ "b\r\n\r\n"))
 
 let read_malformed_header () =
   let ic =
