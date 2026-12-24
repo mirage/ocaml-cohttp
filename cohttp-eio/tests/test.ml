@@ -300,6 +300,36 @@ let () =
        \r\n\
        root"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and expect_continue socket =
+    let input = Eio.Buf_read.of_flow ~max_size:max_int socket in
+    Eio.Flow.copy_string
+      "POST /post HTTP/1.1\r\n\
+       expect: 100-Continue\r\n\
+       connection: close\r\n\
+       content-length: 3\r\n\
+       \r\n"
+      socket;
+    let interim =
+      Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+          let status = Eio.Buf_read.line input in
+          (status, Eio.Buf_read.line input))
+    in
+    Alcotest.(check (pair string string))
+      "interim response"
+      ("HTTP/1.1 100 Continue", "")
+      interim;
+    Eio.Flow.copy_string "abc" socket;
+    Alcotest.(check string)
+      "final response"
+      "HTTP/1.1 200 OK\r\n\
+       connection: close\r\n\
+       transfer-encoding: chunked\r\n\
+       \r\n\
+       3\r\n\
+       abc\r\n\
+       0\r\n\
+       \r\n"
+      (Eio.Buf_read.take_all input)
   and request_without_length socket =
     let () =
       Eio.Flow.write socket
@@ -367,6 +397,7 @@ let () =
           test_case "GET body framing" get_body_framing;
           test_case "unread request body" unread_request_body;
           test_case "chunked request body" chunked_request_body;
+          test_case "expect continue" expect_continue;
           test_case "request without length" request_without_length;
           test_case "partial body reads" partial_body_reads;
         ] );

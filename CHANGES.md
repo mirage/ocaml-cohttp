@@ -151,7 +151,7 @@
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
 
-- The Lwt and Async servers send `100 Continue` before reading an HTTP/1.1
+- The Lwt, Async and Eio servers send `100 Continue` before reading an HTTP/1.1
   request body when the client sends `Expect: 100-continue`. A client
   waiting for permission to send the body could previously hang. (#979 @avsm)
 
