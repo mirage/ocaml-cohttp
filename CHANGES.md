@@ -44,6 +44,11 @@
   client raises `Failure "Response header too large"` if the status line or
   the headers of a response exceed 16 KiB. The body is not limited. (@avsm)
 
+- cohttp-eio only accepts lines that end in CRLF when it reads response
+  headers and chunked bodies, like the other backends. It used to accept a
+  bare LF, and a last line without a line ending, so a body cut off in the
+  middle of a chunk size could look complete. (@avsm)
+
 - The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
   `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
   even across multiple reads. Discard the connection after this error.
