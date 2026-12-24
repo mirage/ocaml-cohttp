@@ -65,6 +65,11 @@
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
 
+- `Http.Private.Parser.parse_chunk_length` returns `Error (Msg _)` for a
+  chunk-size line without a hexadecimal digit, such as an empty line or a
+  lone extension. It used to return a size of zero, which ended the body, so
+  a server could read the bytes that followed as another request. (@avsm)
+
 - When input ends before the declared `Content-Length`, `read_body_chunk`
   in cohttp and `Context.read_body` and `Context.discard_body` in
   cohttp-server-lwt-unix now fail with `Failure`. Previously, callers could

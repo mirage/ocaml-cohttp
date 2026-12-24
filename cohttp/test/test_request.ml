@@ -476,6 +476,9 @@ let chunked_body_valid () =
 
 let chunked_body_malformed () =
   check_malformed "invalid chunk size" "zz\r\nGET /smuggled HTTP/1.1\r\n\r\n";
+  check_malformed "blank chunk size" "\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n";
+  check_malformed "chunk extension without a size"
+    "5\r\nhello\r\n;a\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n";
   check_malformed "no CRLF after chunk data" "5\r\nhelloXX\r\n0\r\n\r\n";
   check_malformed "end of input in chunk data" "a\r\nhello";
   check_malformed "end of input before last chunk" "5\r\nhello\r\n"

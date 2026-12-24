@@ -312,6 +312,13 @@ let parse_chunk_lengths () =
     (run_parser "abc\r12");
   [%test_result: parse_res]
     ~expect:(`Msg "Invalid chunk_length character '\\n'") (run_parser "abc\n12");
+  List.iter
+    ~f:(fun (line, c) ->
+      [%test_result: parse_res] ~message:line
+        ~expect:(`Msg (Printf.sprintf "Invalid chunk_length character %C" c))
+        (run_parser line))
+    [ ("\r\n", '\r'); (";a\r\n", ';'); (" \r\n", ' '); ("\t0\r\n", '\t') ];
+  [%test_result: parse_res] ~expect:`Partial (run_parser "");
   [%test_result: parse_res] ~expect:`Partial (run_parser "121");
   [%test_result: parse_res] ~expect:`Partial (run_parser "121\r")
 
