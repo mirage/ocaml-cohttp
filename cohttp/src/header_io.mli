@@ -14,6 +14,10 @@
  *
   }}}*)
 
+val max_header_size : int
+(** Maximum size of a response head in bytes, including the status line and all
+    CRLFs. *)
+
 module Make (IO : S.IO) : sig
   val parse : IO.ic -> Header.t IO.t
   (** [parse ic] reads header lines up to an empty line or the end of input. It
@@ -22,7 +26,12 @@ module Make (IO : S.IO) : sig
 
   val read : IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
   (** [read ic] is like {!parse} but returns [`Invalid reason] at a line without
-      a colon. *)
+      a colon or if the headers exceed {!max_header_size} bytes. *)
+
+  val read_with_limit :
+    max_bytes:int -> IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
+  (** Like {!read}, with a byte budget for the remaining header lines and their
+      terminating empty line. *)
 
   val write : Header.t -> IO.oc -> unit IO.t
 end
