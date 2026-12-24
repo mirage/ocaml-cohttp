@@ -78,6 +78,31 @@ let () =
       "final body" "abc"
       Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
   in
+  let line_endings () =
+    let get segments =
+      let socket = Eio_mock.Flow.make "line endings" in
+      Eio_mock.Flow.on_read socket
+        (List.map (fun s -> `Return s) segments @ [ `Raise End_of_file ]);
+      let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+      match
+        let _, body =
+          Cohttp_eio.Client.get ~sw client (Uri.of_string "http://localhost/")
+        in
+        Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
+      with
+      | body -> Some body
+      | exception Failure _ -> None
+    in
+    let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" in
+    let check name expected segments =
+      Alcotest.(check (option string)) name expected (get segments)
+    in
+    check "CR and LF in separate reads" (Some "abc")
+      [ head ^ "3\r"; "\nabc\r"; "\n0\r\n\r\n" ];
+    check "chunk size cut to zero" None [ head ^ "3\r\nabc\r\n0" ];
+    check "chunk size without LF" None [ head ^ "3\r\nabc\r\n0\r" ];
+    check "chunk size without CR" None [ head ^ "3\nabc\r\n0\r\n\r\n" ]
+  in
   let root socket =
     let () =
       Eio.Flow.write socket
@@ -330,6 +355,7 @@ let () =
       ( "cohttp-eio server",
         [
           Alcotest.test_case "interim response" `Quick interim_response;
+          Alcotest.test_case "line endings" `Quick line_endings;
           test_case "root" root;
           test_case "request header limit" request_limit;
           test_case "response header limit" response_limit;
