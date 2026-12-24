@@ -142,7 +142,14 @@ let expect_continue () =
   read_head rd [] >>= fun head ->
   assert_equal (Some "HTTP/1.1 200 OK") (List.hd head);
   Async_unix.Writer.close wr >>= fun () ->
-  Async_unix.Reader.close rd >>= fun () -> Server.close server
+  Async_unix.Reader.close rd >>= fun () ->
+  let headers = Header.init_with "expect" "100-continue" in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  Client.post ~headers ~body:(Body.of_string "abc") uri >>= fun (res, body) ->
+  assert_equal `OK (Http.Response.status res);
+  Body.to_string body >>= fun echoed ->
+  assert_equal "abc" echoed;
+  Server.close server
 
 let server_body_closed_early () =
   (* The body of the first request arrives after the handler has closed the

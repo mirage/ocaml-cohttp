@@ -144,10 +144,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Full (ic, _) | Closing (ic, _) | Half ic -> (
         Response.read ic >>= fun res ->
         match res with
-        | `Ok res
-          when Response.status res <> `Switching_protocols
-               && Cohttp.Code.(
-                    is_informational (code_of_status (Response.status res))) ->
+        | `Ok res when Cohttp.Response.Private.is_interim res ->
             (* An interim response precedes the final response to the same
                request (RFC 9110, section 15.2). *)
             reader connection
