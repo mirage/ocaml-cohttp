@@ -118,6 +118,39 @@ let rec read_head rd acc =
   | `Eof | `Ok "" -> return (List.rev acc)
   | `Ok line -> read_head rd (line :: acc)
 
+let expect_continue () =
+  Server.create ~on_handler_error:`Raise
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun ~body _ _ ->
+      Body.to_string body >>= Server.respond_string)
+  >>= fun server ->
+  let port = Server.listening_on server in
+  Async_unix.Tcp.connect
+    (Async_unix.Tcp.Where_to_connect.of_host_and_port
+       { host = "127.0.0.1"; port })
+  >>= fun (_, rd, wr) ->
+  Async_unix.Writer.write wr
+    "POST / HTTP/1.1\r\n\
+     Host: h\r\n\
+     Expect: 100-continue\r\n\
+     Transfer-Encoding: chunked\r\n\
+     Connection: close\r\n\
+     \r\n";
+  Async_unix.Clock.with_timeout (span_ms 5000.) (read_head rd [])
+  >>= fun result ->
+  assert_equal (`Result [ "HTTP/1.1 100 Continue" ]) result;
+  Async_unix.Writer.write wr "3\r\nabc\r\n0\r\n\r\n";
+  read_head rd [] >>= fun head ->
+  assert_equal (Some "HTTP/1.1 200 OK") (List.hd head);
+  Async_unix.Writer.close wr >>= fun () ->
+  Async_unix.Reader.close rd >>= fun () ->
+  let headers = Header.init_with "expect" "100-continue" in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  Client.post ~headers ~body:(Body.of_string "abc") uri >>= fun (res, body) ->
+  assert_equal `OK (Http.Response.status res);
+  Body.to_string body >>= fun echoed ->
+  assert_equal "abc" echoed;
+  Server.close server
+
 let server_body_closed_early () =
   (* The body of the first request arrives after the handler has closed the
      body pipe and responded. It is read as a body and not as a request. *)
@@ -238,6 +271,7 @@ let body_closed_early =
   [
     ("one-shot response closed early", one_shot_body_closed_early);
     ("HEAD length is metadata", head_without_body);
+    ("expect continue", expect_continue);
     ("server request body closed early", server_body_closed_early);
     ("client response body closed early", client_body_closed_early);
   ]

@@ -480,6 +480,21 @@ let chunked_body_malformed () =
   check_malformed "end of input in chunk data" "a\r\nhello";
   check_malformed "end of input before last chunk" "5\r\nhello\r\n"
 
+let expect_continue () =
+  let check version length expect expected =
+    let headers =
+      Http.Header.of_list [ ("content-length", length); ("expect", expect) ]
+    in
+    let req = Http.Request.make ~version ~headers ~meth:`POST "/" in
+    Alcotest.(check bool)
+      expect expected
+      (Cohttp.Request.Private.expects_continue req)
+  in
+  check `HTTP_1_1 "1" "100-Continue" true;
+  check `HTTP_1_0 "1" "100-continue" false;
+  check `HTTP_1_1 "0" "100-continue" false;
+  check `HTTP_1_1 "1" "other" false
+
 let () =
   Alcotest.run "test_request"
     [
@@ -492,6 +507,7 @@ let () =
         ] );
       ( "Encoding",
         [
+          ("expect continue", `Quick, expect_continue);
           ("from content-length header", `Quick, encoding_content_length_header);
           ( "from transfer-encoding header",
             `Quick,

@@ -150,5 +150,9 @@ module Make (IO : S.IO) = struct
 end
 
 module Private = struct
+  let is_interim response =
+    let code = Code.code_of_status (status response) in
+    code <> 101 && Code.is_informational code
+
   module Make = Make
 end

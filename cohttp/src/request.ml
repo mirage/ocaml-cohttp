@@ -229,6 +229,17 @@ module Make (IO : S.IO) = struct
 end
 
 module Private = struct
+  let expects_continue req =
+    Http.Request.version req = `HTTP_1_1
+    && Http.Request.has_body req = `Yes
+    && List.exists
+         (fun value ->
+           List.exists
+             (fun token ->
+               String.lowercase_ascii (String.trim token) = "100-continue")
+             (String.split_on_char ',' value))
+         (Http.Header.get_multi (Http.Request.headers req) "expect")
+
   module Make = Make
 end
 

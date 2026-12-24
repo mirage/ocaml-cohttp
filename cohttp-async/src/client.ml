@@ -43,8 +43,14 @@ module Net = struct
     (Input_channel.create r, w)
 end
 
+let rec read_final_response ic =
+  Io.Response.read ic >>= function
+  | `Ok res when Cohttp.Response.Private.is_interim res ->
+      read_final_response ic
+  | result -> return result
+
 let read_response ~persistent ~meth ic =
-  Io.Response.read ic >>| function
+  read_final_response ic >>| function
   | `Eof -> failwith "Connection closed by remote host"
   | `Invalid reason -> failwith reason
   (* Content-Length on a HEAD response describes the corresponding GET. *)

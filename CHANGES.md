@@ -129,6 +129,10 @@
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
 
+- The Lwt and Async servers send `100 Continue` before reading an HTTP/1.1
+  request body when the client sends `Expect: 100-continue`. A client
+  waiting for permission to send the body could previously hang. (#979 @avsm)
+
 - `Http.Header.clean_dup` avoids repeated scans and string copies on large
   header lists by grouping fields in a hash table and joining each list
   of values once. Field names remain case-insensitive. (@avsm)
@@ -208,9 +212,9 @@
   on the loopback interface only, like `eio_server` and
   `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
 
-- cohttp-lwt: the client skips interim 1xx responses, such as `100 Continue`
-  or `103 Early Hints`, and waits for the final response to the request.
-  `101 Switching Protocols` is still returned as the response. (@avsm)
+- The Lwt, Async and Eio clients skip interim 1xx responses, such as
+  `100 Continue` or `103 Early Hints`, and wait for the final response.
+  They still return `101 Switching Protocols` as the response. (@avsm)
 
 - cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
   `Content-Length` it announced, which is the size of the file when it was

@@ -53,6 +53,31 @@ let () =
     in
     Alcotest.test_case name `Quick f
   in
+  let interim_response () =
+    let socket = Eio_mock.Flow.make "interim responses" in
+    Eio_mock.Flow.on_read socket
+      [
+        `Return
+          "HTTP/1.1 100 Continue\r\n\
+           \r\n\
+           HTTP/1.1 103 Early Hints\r\n\
+           \r\n\
+           HTTP/1.1 200 OK\r\n\
+           Content-Length: 3\r\n\
+           \r\n\
+           abc";
+      ];
+    let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+    let res, body =
+      Cohttp_eio.Client.get ~sw client (Uri.of_string "http://localhost/")
+    in
+    Alcotest.(check int)
+      "final status" 200
+      (Cohttp.Code.code_of_status (Http.Response.status res));
+    Alcotest.(check string)
+      "final body" "abc"
+      Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
+  in
   let root socket =
     let () =
       Eio.Flow.write socket
@@ -304,6 +329,7 @@ let () =
     [
       ( "cohttp-eio server",
         [
+          Alcotest.test_case "interim response" `Quick interim_response;
           test_case "root" root;
           test_case "request header limit" request_limit;
           test_case "response header limit" response_limit;
