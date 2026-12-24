@@ -55,8 +55,12 @@
   CRLFs. This also bounds the memory used by many short header lines.
   Discard the connection after this error. (@avsm)
 
+- `Response.read` unfolds obsolete HTTP/1.1 response header continuations
+  into the preceding value. A continuation before the first field is
+  invalid. Request parsing still rejects folded lines. (#1033, #1038 @avsm)
+
 - cohttp: `Response.read` returns `` `Invalid `` if the status code
-  is not three decimal digits or a header line has no colon. Previously,
+  is not three decimal digits or a new field has no colon. Previously,
   a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and
   a missing colon caused subsequent headers to be read as the body.
   (#1032, #1174, #1179 @avsm)

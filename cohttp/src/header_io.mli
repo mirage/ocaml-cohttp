@@ -21,12 +21,12 @@ val max_header_size : int
 module Make (IO : S.IO) : sig
   val parse : IO.ic -> Header.t IO.t
   (** [parse ic] reads header lines up to an empty line or the end of input. It
-      stops early, leaving the rest of the input unread, at a line without a
-      colon. *)
+      unfolds continuation lines into the preceding field value. It stops at a
+      malformed field, leaving the rest of the input unread. *)
 
   val read : IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
-  (** [read ic] is like {!parse} but returns [`Invalid reason] at a line without
-      a colon or if the headers exceed {!max_header_size} bytes. *)
+  (** [read ic] is like {!parse} but returns [`Invalid reason] for a malformed
+      field or if the headers exceed {!max_header_size} bytes. *)
 
   val read_with_limit :
     max_bytes:int -> IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
