@@ -22,7 +22,8 @@ module Make (IO : S.IO) : sig
 
   val read : IO.ic -> [ `Ok of Header.t | `Invalid of string ] IO.t
   (** [read ic] is like {!parse} but returns [`Invalid reason] for a malformed
-      field or if the header lines exceed 16 KiB in total. *)
+      field, if the input ends before the empty line, or if the header lines
+      exceed 16 KiB in total. *)
 
   val write : Header.t -> IO.oc -> unit IO.t
 end
