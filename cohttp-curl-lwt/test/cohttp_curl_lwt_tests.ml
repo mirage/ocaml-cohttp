@@ -14,6 +14,14 @@ let server req body =
         let* () = Lwt_io.write oc "short" in
         Lwt_io.close oc)
       req body
+  else if Http.Request.resource req = "/cut-headers" then
+    (* [expert] writes the interim response. *)
+    let rsp = Http.Response.make ~status:`Continue () in
+    Cohttp_lwt_unix_test.expert ~rsp
+      (fun _ oc ->
+        let* () = Lwt_io.write oc "HTTP/1.1 200 OK\r\nX-Cut: a" in
+        Lwt_io.close oc)
+      req body
   else
     let reply =
       let body = Body.of_string "hello curl" in
@@ -34,6 +42,22 @@ let body_error uri output () =
   assert (Result.is_error body)
 
 let check_error = function Ok _ -> failwith "expected error" | Error _ -> ()
+
+let cut_headers uri () =
+  let module C = Cohttp_curl_lwt in
+  let req =
+    C.Request.create `GET
+      ~uri:(Uri.to_string (Uri.with_path uri "/cut-headers"))
+      ~input:C.Source.empty ~output:C.Sink.string
+  in
+  let resp = C.submit (C.Context.create ()) req in
+  let* body = C.Response.body resp in
+  check_error body;
+  let+ headers =
+    Lwt_unix.with_timeout 3. (fun () -> C.Response.response resp)
+  in
+  Curl.cleanup (C.Response.Expert.curl resp);
+  check_error headers
 
 let without_error = function
   | Ok s -> s
@@ -71,6 +95,7 @@ let test =
         );
         ( "truncated body after headers",
           body_error (Uri.with_path uri "/short") Cohttp_curl_lwt.Sink.string );
+        ("headers cut short", cut_headers uri);
       ])
 
 let _ = test |> Cohttp_lwt_unix_test.run_async_tests |> Lwt_main.run

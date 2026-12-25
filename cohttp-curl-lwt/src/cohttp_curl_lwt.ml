@@ -183,9 +183,17 @@ let submit (type a) context (request : a Request.t) : a Response.t =
   Context.register context curl request.wk_body;
   let body =
     request.wt_body >|= function
-    | Curl.CURLE_OK -> Ok (Cohttp_curl.Request.body request.base : a)
+    | Curl.CURLE_OK when not (Lwt.is_sleeping request.wt_response) ->
+        Ok (Cohttp_curl.Request.body request.base : a)
     | code ->
-        let error = Error (Error.create code) in
+        let error =
+          Error
+            (Error.create
+               (match code with
+               (* curl accepts headers that the server cut short. *)
+               | CURLE_OK -> CURLE_FTP_WEIRD_SERVER_REPLY
+               | code -> code))
+        in
         (* A transfer can fail after the response headers were delivered. *)
         if Lwt.is_sleeping request.wt_response then
           Lwt.wakeup_later request.wk_response error;

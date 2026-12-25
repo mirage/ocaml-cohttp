@@ -17,6 +17,14 @@ let server req body =
         Async_unix.Writer.write oc "short";
         Async_unix.Writer.close oc)
       req body
+  else if Http.Request.resource req = "/cut-headers" then
+    (* [expert] writes the interim response. *)
+    let rsp = Http.Response.make ~status:`Continue () in
+    Cohttp_async_test.expert ~rsp
+      (fun _ oc ->
+        Async_unix.Writer.write oc "HTTP/1.1 200 OK\r\nX-Cut: a";
+        Async_unix.Writer.close oc)
+      req body
   else
     let reply =
       let body = Body.of_string "hello curl" in
@@ -35,6 +43,26 @@ let body_error uri output () =
   Curl.cleanup (C.Response.Expert.curl resp);
   assert (Result.is_ok headers);
   assert (Result.is_error body)
+
+let cut_headers uri () =
+  let module C = Cohttp_curl_async in
+  let req =
+    C.Request.create `GET
+      ~uri:(Uri.to_string (Uri.with_path uri "/cut-headers"))
+      ~input:C.Source.empty ~output:C.Sink.string
+  in
+  let resp = C.submit (C.Context.create ()) req in
+  let* body = C.Response.body resp in
+  assert (Result.is_error body);
+  let+ headers =
+    Async_unix.Clock.with_timeout
+      (Core.Time_float.Span.of_sec 3.)
+      (C.Response.response resp)
+  in
+  Curl.cleanup (C.Response.Expert.curl resp);
+  match headers with
+  | `Result headers -> assert (Result.is_error headers)
+  | `Timeout -> failwith "no response"
 
 let test =
   Cohttp_async_test.test_server_s ~port:25_290 server (fun uri ->
@@ -64,6 +92,7 @@ let test =
         ( "truncated body after headers",
           body_error (Uri.with_path uri "/short") Cohttp_curl_async.Sink.string
         );
+        ("headers cut short", cut_headers uri);
       ])
 
 let _ =

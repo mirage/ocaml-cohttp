@@ -185,9 +185,17 @@ let submit (type a) context (request : a Request.t) : a Response.t =
   Context.register context curl request.body_ready;
   let body =
     Ivar.read request.body_ready >>| function
-    | Curl.CURLE_OK -> Ok (Cohttp_curl.Request.body request.base : a)
+    | Curl.CURLE_OK when Ivar.is_full request.response_ready ->
+        Ok (Cohttp_curl.Request.body request.base : a)
     | code ->
-        let error = Error (Error.create code) in
+        let error =
+          Error
+            (Error.create
+               (match code with
+               (* curl accepts headers that the server cut short. *)
+               | CURLE_OK -> CURLE_FTP_WEIRD_SERVER_REPLY
+               | code -> code))
+        in
         (* Cancellation and transfer failures can follow response headers. *)
         Ivar.fill_if_empty request.response_ready error;
         error

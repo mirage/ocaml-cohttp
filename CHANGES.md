@@ -129,7 +129,9 @@
   (#1159, #1186 @balat @avsm)
 
 - The Lwt and Async curl clients return a body error if a transfer fails after
-  the response headers arrive. This used to raise an exception. (@avsm)
+  the response headers arrive. This used to raise an exception. If the server
+  closes the connection within the response headers, both the response and the
+  body are errors. The response used to never resolve. (@avsm)
 
 - cohttp-curl-lwt and cohttp-curl-async: `Sink.string` buffers at most 64 MiB,
   and a larger body is an error. It used to have no limit. Use
