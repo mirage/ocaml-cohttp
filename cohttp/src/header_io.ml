@@ -21,6 +21,8 @@ let split_header str =
   | [ x; y ] -> [ x; String.trim y ]
   | x -> x
 
+(* The total size of the header lines, including each CRLF and the empty line.
+   [IO.read_line] only limits the size of one line. *)
 let max_header_size = 16 * 1024
 
 module Make (IO : S.IO) = struct
@@ -59,11 +61,10 @@ module Make (IO : S.IO) = struct
     parse_headers ic max_int (Header.init ()) None >>= function
     | Ok headers | Error (headers, _) -> return headers
 
-  let read_with_limit ~max_bytes ic =
-    parse_headers ic max_bytes (Header.init ()) None >>= function
+  let read ic =
+    parse_headers ic max_header_size (Header.init ()) None >>= function
     | Ok headers -> return (`Ok headers)
     | Error (_, msg) -> return (`Invalid msg)
 
-  let read ic = read_with_limit ~max_bytes:max_header_size ic
   let write headers oc = IO.write oc (Header.to_string headers)
 end

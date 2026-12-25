@@ -1014,9 +1014,14 @@ module Parser = struct
     Source.advance source (pos + 1);
     res
 
+  let is_token s =
+    let rec loop i = i = String.length s || (is_tchar s.[i] && loop (i + 1)) in
+    s <> "" && loop 0
+
   let meth source =
-    let token = token source in
-    Method.of_string token
+    match Method.of_string (token source) with
+    | `Other s when not (is_token s) -> raise_notrace (Msg "Invalid method")
+    | meth -> meth
 
   let version_source source =
     string "HTTP/1." source;
@@ -1091,6 +1096,11 @@ module Parser = struct
         Source.advance source 1;
         incr count;
         match ch with
+        | (';' | '\t' | ' ' | '\r') as ch when !count = 1 ->
+            (* chunk-size = 1*HEXDIG: a line without a digit is not a size of
+               zero, which would end the body. *)
+            stop := true;
+            state := `Invalid_char ch
         | '0' .. '9' as ch when !processing_chunk ->
             let curr = Int64.of_int (Char.code ch - Char.code '0') in
             length := (!length lsl 4) lor curr

@@ -188,6 +188,8 @@ let test_invalid_chunked_body () =
       "5\r\nhello\r\n" ^ smuggled;
       "5\r\nhelloXX\r\n0\r\n\r\n" ^ smuggled;
       "zz\r\nhello\r\n0\r\n\r\n" ^ smuggled;
+      "\r\n\r\n" ^ smuggled;
+      "5\r\nhello\r\n;a\r\n\r\n" ^ smuggled;
       "1_0\r\n0123456789abcdef\r\n0\r\n\r\n" ^ smuggled;
       "5\r\nhel";
       "5\r\nhello\r\n";

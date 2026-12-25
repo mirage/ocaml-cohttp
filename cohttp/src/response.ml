@@ -83,18 +83,13 @@ module Make (IO : S.IO) = struct
   let parse_response_fst_line ic =
     let open Code in
     read_line ic >>= function
-    | Some line when String.length line + 2 > Header_io.max_header_size ->
-        return (`Invalid "Response header too large")
     | Some response_line -> (
-        let remaining =
-          Header_io.max_header_size - String.length response_line - 2
-        in
         match String.split_on_char ' ' response_line with
         | version_raw :: code_raw :: _ -> (
             match version_of_string version_raw with
             | (`HTTP_1_0 | `HTTP_1_1) as v -> (
                 match status_code_of_string code_raw with
-                | Some code -> return (`Ok (v, status_of_code code, remaining))
+                | Some code -> return (`Ok (v, status_of_code code))
                 | None ->
                     return (`Invalid ("Malformed response status: " ^ code_raw))
                 )
@@ -110,8 +105,8 @@ module Make (IO : S.IO) = struct
     parse_response_fst_line ic >>= function
     | `Eof -> return `Eof
     | `Invalid _reason as r -> return r
-    | `Ok (version, status, max_bytes) -> (
-        Header_IO.read_with_limit ~max_bytes ic >>= function
+    | `Ok (version, status) -> (
+        Header_IO.read ic >>= function
         | `Ok headers -> return (`Ok { headers; version; status })
         | `Invalid _ as r -> return r)
 

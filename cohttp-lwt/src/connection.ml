@@ -165,8 +165,18 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
                | `No -> false
                | `Yes | `Unknown -> true
              then (
+               (* [Lwt_stream.closed] never resolves if the body cannot be
+                  read to its end. *)
+               let failed, fail = Lwt.wait () in
+               let read_body_chunk body =
+                 Lwt.catch
+                   (fun () -> Response.read_body_chunk body)
+                   (fun e ->
+                     if Lwt.is_sleeping failed then Lwt.wakeup_later_exn fail e;
+                     Lwt.reraise e)
+               in
                let stream =
-                 Body.create_stream Response.read_body_chunk
+                 Body.create_stream read_body_chunk
                    (Response.make_body_reader res ic)
                in
                (* finalise could run in a thread different from the lwt main thread.
@@ -182,9 +192,11 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
                             for additional details"))
                  stream;
                Lwt.wakeup_later res_r (res, Body.of_stream stream);
-               Lwt_stream.closed stream >>= fun () ->
-               closed := true;
-               Lwt.return_unit)
+               Lwt.finalize
+                 (fun () -> Lwt.choose [ Lwt_stream.closed stream; failed ])
+                 (fun () ->
+                   closed := true;
+                   Lwt.return_unit))
              else (
                Lwt.wakeup_later res_r (res, `Empty);
                Lwt.return_unit))

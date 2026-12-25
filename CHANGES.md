@@ -23,6 +23,10 @@
   The parser also rejects control characters in the method or request target
   and LF or NUL in header values. (#1156, #1182 @avsm)
 
+- `Http.Private.Parser.parse_request` returns `Error (Msg _)` for a request
+  method that is not a token, such as an empty method or `G(T`. Servers used
+  to pass these to the handler. (@avsm)
+
 - `Http.Private.Parser.parse_request` returns `Error (Msg _)` for requests
   with both `Transfer-Encoding` and `Content-Length`, repeated or invalid
   `Content-Length` fields, or a transfer coding list that does not end in
@@ -35,10 +39,15 @@
   adding any bytes, causing the reader to loop forever on `cohttp-mirage`
   and `cohttp-server-lwt-unix`. (#1180 @avsm)
 
-- cohttp-eio limits the start line and headers of each request or response
-  to 16 KiB in total. The server replies with `400 Bad Request` for larger
-  requests. The client raises `Failure "Response header too large"` for
-  larger response headers. This limit excludes the body. (@avsm)
+- cohttp-eio limits the request line and headers of each request to 16 KiB in
+  total, and the server replies with `400 Bad Request` to larger requests. The
+  client raises `Failure "Response header too large"` if the status line or
+  the headers of a response exceed 16 KiB. The body is not limited. (@avsm)
+
+- cohttp-eio only accepts lines that end in CRLF when it reads response
+  headers and chunked bodies, like the other backends. It used to accept a
+  bare LF, and a last line without a line ending, so a body cut off in the
+  middle of a chunk size could look complete. (@avsm)
 
 - The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
   `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
@@ -51,9 +60,9 @@
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
-  when the status line and headers together exceed 16 KiB, counting all
-  CRLFs. This also bounds the memory used by many short header lines.
-  Discard the connection after this error. (@avsm)
+  when the header lines together exceed 16 KiB, counting all CRLFs. This
+  bounds the memory used by many short header lines. The status line only has
+  the limit of a single line. Discard the connection after this error. (@avsm)
 
 - `Response.read` unfolds obsolete HTTP/1.1 response header continuations
   into the preceding value. A continuation before the first field is
@@ -70,9 +79,20 @@
   Previously it returned `Done`, making a truncated body look complete.
   Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
 
+- cohttp: `read_body_chunk` also raises `Failure` if the trailer section of a
+  chunked body has a line that does not end in CRLF, or lacks its final empty
+  line. It used to return `Done`, and a server then read the bytes after a
+  line that ends in a bare LF as another request. A body whose sender closes
+  the connection straight after the last chunk is now an error. (@avsm)
+
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
+
+- `Http.Private.Parser.parse_chunk_length` returns `Error (Msg _)` for a
+  chunk-size line without a hexadecimal digit, such as an empty line or a
+  lone extension. It used to return a size of zero, which ended the body, so
+  a server could read the bytes that followed as another request. (@avsm)
 
 - When input ends before the declared `Content-Length`, `read_body_chunk`
   in cohttp and `Context.read_body` and `Context.discard_body` in
@@ -131,7 +151,7 @@
   responses even when `Content-Length` is positive. They preserve the
   header without waiting for the corresponding GET body. (@avsm)
 
-- The Lwt and Async servers send `100 Continue` before reading an HTTP/1.1
+- The Lwt, Async and Eio servers send `100 Continue` before reading an HTTP/1.1
   request body when the client sends `Expect: 100-continue`. A client
   waiting for permission to send the body could previously hang. (#979 @avsm)
 
@@ -155,6 +175,10 @@
 - cohttp-server-lwt-unix: a chunked response now ends with the last chunk, which
   was missing: a client could not find its end, and an empty chunk in a stream
   ended the body. (@balat)
+
+- cohttp-lwt: the client closes the connection when a response body is
+  truncated or malformed, and fails the other calls on that connection. The
+  connection used to stay open and those calls never resolved. (@avsm)
 
 - cohttp-lwt: when a connection fails, for instance because it cannot be
   opened or the server resets it before answering, its calls now fail with the

@@ -215,6 +215,10 @@ let reject_malformed_lines () =
       ("GET\r\nEvil: 1 / HTTP/1.1\r\n\r\n", request_line);
       ("GET\t/ HTTP/1.1\r\n\r\n", request_line);
       ("GET /\r\n\r\n", request_line);
+      (" / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("G(T / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("G\xffT / HTTP/1.1\r\n\r\n", "Invalid method");
+      ("M-SEARCH / HTTP/1.1\r\n\r\n", "Ok");
       ("GET / HTTP/1.1\r\nX: a\nEvil: 1\r\n\r\n", "Invalid header value");
       ("GET / HTTP/1.1\r\nX: a\000b\r\n\r\n", "Invalid header value");
       ( "GET / HTTP/1.1\r\nHost: a\r\nfoo\r\n\r\n",
@@ -328,6 +332,13 @@ let parse_chunk_lengths () =
     (run_parser "abc\r12");
   [%test_result: parse_res]
     ~expect:(`Msg "Invalid chunk_length character '\\n'") (run_parser "abc\n12");
+  List.iter
+    ~f:(fun (line, c) ->
+      [%test_result: parse_res] ~message:line
+        ~expect:(`Msg (Printf.sprintf "Invalid chunk_length character %C" c))
+        (run_parser line))
+    [ ("\r\n", '\r'); (";a\r\n", ';'); (" \r\n", ' '); ("\t0\r\n", '\t') ];
+  [%test_result: parse_res] ~expect:`Partial (run_parser "");
   [%test_result: parse_res] ~expect:`Partial (run_parser "121");
   [%test_result: parse_res] ~expect:`Partial (run_parser "121\r")
 

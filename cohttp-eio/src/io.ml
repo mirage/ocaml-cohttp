@@ -2,7 +2,7 @@ let src = Logs.Src.create "cohttp.eio.io" ~doc:"Cohttp Eio IO module"
 
 module Logs = (val Logs.src_log src : Logs.LOG)
 
-let max_header_size = Cohttp.Private.Header_io.max_header_size
+let max_header_size = 16 * 1024
 let input socket = Eio.Buf_read.of_flow ~max_size:max_header_size socket
 
 module IO = struct
@@ -29,14 +29,22 @@ module IO = struct
     let () = Eio.Buf_read.consume ic consumed in
     res
 
+  (* [Eio.Buf_read.line] would also accept a line that ends in a bare LF or at
+     the end of input. The latter can be part of a longer line. *)
   let read_line ic =
-    try
-      let line = Eio.Buf_read.line ic in
-      let () = Logs.debug (fun f -> f "<<< %s" line) in
-      Some line
-    with End_of_file ->
-      let () = Logs.debug (fun f -> f "<<< EOF") in
-      None
+    let line = Eio.Buf_read.take_while (fun c -> c <> '\n') ic in
+    let len = String.length line - 1 in
+    match Eio.Buf_read.char '\n' ic with
+    | () when len >= 0 && line.[len] = '\r' ->
+        let line = String.sub line 0 len in
+        let () = Logs.debug (fun f -> f "<<< %s" line) in
+        Some line
+    | () ->
+        let () = Logs.debug (fun f -> f "<<< line without CR: %S" line) in
+        None
+    | exception End_of_file ->
+        let () = Logs.debug (fun f -> f "<<< EOF") in
+        None
 
   let read ic len =
     match Eio.Buf_read.ensure ic 1 with
