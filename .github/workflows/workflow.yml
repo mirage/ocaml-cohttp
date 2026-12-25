@@ -45,7 +45,7 @@ jobs:
           opam-local-packages: ${{ matrix.local-packages }}
 
       - run: |
-          sudo apt-get update && sudo apt-get upgrade
+          sudo apt-get update
           opam install conf-libcurl
         if: ${{ matrix.os == 'ubuntu-latest' }}
 
@@ -69,7 +69,7 @@ jobs:
           - ubuntu-latest
           - macos-latest
         ocaml-compiler:
-          - "5.2"
+          - "5.5"
         local-packages:
           - |
             *.opam
@@ -96,7 +96,7 @@ jobs:
           opam-local-packages: ${{ matrix.local-packages }}
 
       - run: |
-          sudo apt-get update && sudo apt-get upgrade
+          sudo apt-get update
           opam install conf-libcurl
         if: ${{ matrix.os == 'ubuntu-latest' }}
 
@@ -151,7 +151,7 @@ jobs:
         os:
           - ubuntu-latest
         ocaml-compiler:
-          - "5.2"
+          - "5.5"
         local-packages:
           - |
             *.opam
