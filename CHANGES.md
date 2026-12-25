@@ -200,6 +200,10 @@
   truncated or malformed, and fails the other calls on that connection. The
   connection used to stay open and those calls never resolved. (#1212 @avsm)
 
+- cohttp-curl-lwt tracks requests by curl handle. Cancelling a request
+  settles both promises without disturbing other requests. A multi error
+  fails the pending transfers once and removes their registrations. (@avsm)
+
 - cohttp-lwt: when a connection fails, for instance because it cannot be
   opened or the server resets it before answering, its calls now fail with the
   error. They used to never resolve. The connection is also closed and removed
