@@ -2,10 +2,10 @@
 
 ### Build requirements
 
-- All packages now require Dune 3.23 or later. (@avsm)
+- All packages now require Dune 3.23 or later. (#1187 @avsm, review by @samoht)
 - cohttp-eio and cohttp-bench now require Eio 1.4 or later. (#1157 @talex5)
 - TLS support in cohttp-async requires `async_ssl` v0.17.0 or later.
-  The dependency remains optional. (@avsm)
+  The dependency remains optional. (#1194 @avsm)
 
 ### API changes
 
@@ -15,23 +15,24 @@
   headers regardless of the HTTP method. Both return
   `` `Yes `` for GET and HEAD requests with a positive `Content-Length` or
   chunked encoding. With no framing headers, they return `` `No `` even for
-  methods such as POST that used to return `` `Unknown ``. (#1152 @thevilledev)
+  methods such as POST that used to return `` `Unknown ``.
+  (#1152 @thevilledev @talex5)
 
 - http: `Http.Private.Parser.parse_request` now returns `Error (Msg _)` for a
   missing HTTP version, a header line without a colon or a folded header
   line. Returning `Error Partial` left the connection waiting for more input.
   The parser also rejects control characters in the method or request target
-  and LF or NUL in header values. (#1156, #1182 @avsm)
+  and LF or NUL in header values. (#1156, #1182 @balat @avsm)
 
 - `Http.Private.Parser.parse_request` returns `Error (Msg _)` for a request
   method that is not a token, such as an empty method or `G(T`. Servers used
-  to pass these to the handler. (@avsm)
+  to pass these to the handler. (#1212 @avsm)
 
 - `Http.Private.Parser.parse_request` returns `Error (Msg _)` for requests
   with both `Transfer-Encoding` and `Content-Length`, repeated or invalid
   `Content-Length` fields, or a transfer coding list that does not end in
   `chunked`. Requests with `Content-Range` must also supply an explicit
-  `Content-Length` or `Transfer-Encoding`. (@avsm)
+  `Content-Length` or `Transfer-Encoding`. (#1189 @avsm)
 
 - cohttp and cohttp-server-lwt-unix now reject requests whose request line
   and headers exceed the input buffer (16 KiB by default). The reader reports
@@ -42,17 +43,18 @@
 - cohttp-eio limits the request line and headers of each request to 16 KiB in
   total, and the server replies with `400 Bad Request` to larger requests. The
   client raises `Failure "Response header too large"` if the status line or
-  the headers of a response exceed 16 KiB. The body is not limited. (@avsm)
+  the headers of a response exceed 16 KiB. The body is not limited.
+  (#1191, #1199, #1212 @avsm, review by @talex5)
 
 - cohttp-eio only accepts lines that end in CRLF when it reads response
   headers and chunked bodies, like the other backends. It used to accept a
   bare LF, and a last line without a line ending, so a body cut off in the
-  middle of a chunk size could look complete. (@avsm)
+  middle of a chunk size could look complete. (#1212 @avsm)
 
 - The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
   `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
   even across multiple reads. Discard the connection after this error.
-  (@avsm)
+  (#1192 @avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.serialize` and
   `Cookie.Cookie_hdr.serialize` raise `Invalid_argument` if a cookie name,
@@ -62,33 +64,35 @@
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
   when the header lines together exceed 16 KiB, counting all CRLFs. This
   bounds the memory used by many short header lines. The status line only has
-  the limit of a single line. Discard the connection after this error. (@avsm)
+  the limit of a single line. Discard the connection after this error.
+  (#1199, #1212 @avsm)
 
 - `Response.read` unfolds obsolete HTTP/1.1 response header continuations
   into the preceding value. A continuation before the first field is
-  invalid. Request parsing still rejects folded lines. (#1033, #1038 @avsm)
+  invalid. Request parsing still rejects folded lines.
+  (#1033, #1038, #1200 @askvortsov1 @husong998 @avsm)
 
 - `Response.read` returns `` `Invalid "Invalid or missing header line" `` when
   the input ends before the empty line that ends the headers, or when a header
   line does not end in CRLF. It used to return the headers read so far, and
-  the clients reported a response cut short as a success. (@avsm)
+  the clients reported a response cut short as a success. (#1213 @avsm)
 
 - cohttp: `Response.read` returns `` `Invalid `` if the status code
   is not three decimal digits or a new field has no colon. Previously,
   a status such as `HTTP/1.1 BAD` raised `Failure "int_of_string"`, and
   a missing colon caused subsequent headers to be read as the body.
-  (#1032, #1174, #1179 @avsm)
+  (#1032, #1082, #1174, #1179 @askvortsov1 @Athishpranav2003 @avsm)
 
 - cohttp: `read_body_chunk` raises `Failure` on an invalid chunk size,
   missing CRLF after chunk data or end of input before the last chunk.
   Previously it returned `Done`, making a truncated body look complete.
-  Later reads of the same body also raise `Failure`. (#849, #1181 @avsm)
+  Later reads of the same body also raise `Failure`. (#849, #1181 @mseri @avsm)
 
 - cohttp: `read_body_chunk` also raises `Failure` if the trailer section of a
   chunked body has a line that does not end in CRLF, or lacks its final empty
   line. It used to return `Done`, and a server then read the bytes after a
   line that ends in a bare LF as another request. A body whose sender closes
-  the connection straight after the last chunk is now an error. (@avsm)
+  the connection straight after the last chunk is now an error. (#1212 @avsm)
 
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
@@ -97,27 +101,28 @@
 - `Http.Private.Parser.parse_chunk_length` returns `Error (Msg _)` for a
   chunk-size line without a hexadecimal digit, such as an empty line or a
   lone extension. It used to return a size of zero, which ended the body, so
-  a server could read the bytes that followed as another request. (@avsm)
+  a server could read the bytes that followed as another request. (#1212 @avsm)
 
 - When input ends before the declared `Content-Length`, `read_body_chunk`
   in cohttp and `Context.read_body` and `Context.discard_body` in
   cohttp-server-lwt-unix now fail with `Failure`. Previously, callers could
-  mistake a truncated body for a complete one. (@avsm)
+  mistake a truncated body for a complete one. (#1195 @avsm)
 
 - On Windows, `Cohttp.Path.normalise` and `Cohttp.Path.resolve_local_file`
   treat backslashes, including percent-encoded backslashes, as path
   separators before resolving `.` and `..`. On Unix, backslashes remain
-  part of the filename. (@avsm)
+  part of the filename. (#1193 @avsm)
 
 - The default cohttp-async HTTPS client rejects a certificate that does
   not match the requested hostname. If you pass `ssl_config`, its
-  verification policy still applies. (@avsm)
+  verification policy still applies. (#1194 @avsm)
 
 - cohttp-lwt: when the server closes a connection before answering a
   request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
   PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,
   fail with `Failure` because the server may have processed the request.
-  `Connection_cache` no longer retries these requests. (#1159, #1186 @avsm)
+  `Connection_cache` no longer retries these requests.
+  (#1159, #1186 @balat @avsm)
 
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
@@ -128,11 +133,13 @@
 
 - `Cohttp_eio.Server.handle_connection` serves HTTP requests on an already
   connected socket. Applications can supply their own accept loop, and tests
-  can use a socket pair without opening a listening port. (#961, #1166 @talex5)
+  can use a socket pair without opening a listening port.
+  (#961, #1166 @patricoferris @talex5)
 
 - cohttp: `Cohttp.Private.Header_io.Make(IO)` now provides `read`, which
   returns `` `Invalid reason `` on a header line without a colon. `parse`
-  still stops there and returns the headers read so far. (#1032, #1179 @avsm)
+  still stops there and returns the headers read so far.
+  (#1032, #1179 @askvortsov1 @avsm)
 
 - cohttp-async: `Cohttp_async.Body.Private.pipe_of_body_with_finished` returns
   `(pipe, finished)`. The `finished` value is a `unit Deferred.t` that resolves
@@ -143,33 +150,30 @@
 
 - The HTTP request parser stays inside the header value when trimming
   its whitespace. For an empty or whitespace-only value, the scan used to
-  run on into the rest of the buffer. Parsed values are unchanged. (@avsm)
+  run on into the rest of the buffer. Parsed values are unchanged. (#1202 @avsm)
 
 - cohttp-async: closing the response pipe from `Client.get` or
   `Client.request` stops the transfer without raising an exception in
   the monitor. Reusable connections still drain the body before the next
-  request. (#1161 @balat @avsm)
-  
-- Fix docs for `Cohttp.Generic.Client.BASE.call`. (#1188 @talex5 @avsm)
+  request. (#1161, #1198 @balat @avsm)
+
+- Fix docs for `Cohttp.Generic.Client.BASE.call`. (#1188, #1197 @talex5 @avsm)
 
 - The cohttp-async and cohttp-eio clients return an empty body for HEAD
   responses even when `Content-Length` is positive. They preserve the
-  header without waiting for the corresponding GET body. (@avsm)
+  header without waiting for the corresponding GET body. (#1195 @avsm)
 
 - The Lwt, Async and Eio servers send `100 Continue` before reading an HTTP/1.1
   request body when the client sends `Expect: 100-continue`. A client
-  waiting for permission to send the body could previously hang. (#979 @avsm)
+  waiting for permission to send the body could previously hang.
+  (#979, #1201, #1212 @edwintorok @avsm)
 
 - `Http.Header.clean_dup` avoids repeated scans and string copies on large
   header lists by grouping fields in a hash table and joining each list
-  of values once. Field names remain case-insensitive. (@avsm)
+  of values once. Field names remain case-insensitive. (#1190 @avsm)
 
 - cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
   and 0.10.1. (#1164 @balat @talex5)
-
-- The Nix flake now provides the Lwt command-line tools in
-  `cohttp-lwt-unix-bin`. Users of `cohttp-lwt-unix` no longer pull in
-  `cmdliner`, and `http` only needs `ppx_expect` for its tests. (@avsm)
 
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
@@ -179,22 +183,22 @@
 
 - cohttp-server-lwt-unix: a chunked response now ends with the last chunk, which
   was missing: a client could not find its end, and an empty chunk in a stream
-  ended the body. (@balat)
+  ended the body. (#1165 @balat)
 
 - cohttp-lwt: the client closes the connection when a response body is
   truncated or malformed, and fails the other calls on that connection. The
-  connection used to stay open and those calls never resolved. (@avsm)
+  connection used to stay open and those calls never resolved. (#1212 @avsm)
 
 - cohttp-lwt: when a connection fails, for instance because it cannot be
   opened or the server resets it before answering, its calls now fail with the
   error. They used to never resolve. The connection is also closed and removed
-  from its `Connection_cache`. (#1163 @balat)
+  from its `Connection_cache`. (#1112, #1162, #1163 @lthms @balat)
 
 - cohttp-lwt: a call of `Client` (`call`, `get`, `post`...) that fails, for
   instance because the server answers with a malformed response or the request
   body cannot be read, now only rejects its promise. It was also raised again
   outside of any promise, which stopped the program. The connection is now
-  closed in that case too. (#1153 @balat)
+  closed in that case too. (#1153, #1154 @balat)
 
 - cohttp-eio: a body chunk (request or response) handed to the reader in
   several `single_read` calls now continues from the position already
@@ -202,23 +206,23 @@
   offset 0 of the chunk, so its first bytes were delivered again in place of
   the next ones, which corrupted bodies read with a buffer smaller than the
   chunk (for example an `Eio.Buf_read` over a streaming response).
-  (#1149 @jeong-sik)
+  (#1149 @jeong-sik, review by @talex5)
 
 - cohttp: body readers keep returning `Done` after the body has ended
   instead of reading into the next message.
-  (#1157 @thevilledev, review by @talex5)
+  (#1151, #1157 @thevilledev, review by @talex5)
 
 - cohttp-eio: discard unread request bodies before reading the next request,
   and treat requests without a length as having no body.
-  (#1157 @thevilledev, review by @talex5)
+  (#1151, #1157 @thevilledev, review by @talex5)
 
 - cohttp: the Accept header lexer builds a quoted string in linear time.
   It used to take time quadratic in the number of escaped quotes, and also
   returned the parts of a quoted string that contains an escaped quote in
-  reverse order. (@avsm)
+  reverse order. (#1168 @avsm)
 
 - http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
-  line. (@avsm)
+  line. (#1169 @avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
   `;` only (RFC 6265). A comma in a cookie value used to start a new
@@ -228,29 +232,30 @@
   longer raise `End_of_file` on a truncated `Content-Range` value such as
   `bytes 0-1/`, and ignore a range whose end is before its start, which gave
   a negative length. Both are now treated as a missing `Content-Range`.
-  (@avsm)
+  (#1171 @avsm)
 
 - http: `Header.get_content_range` handles Content-Length values that are
   not a sequence of decimal digits.  Values with a sign, an underscore or
-  a radix prefix such as `0x10` are no longer read as numbers. (@avsm)
+  a radix prefix such as `0x10` are no longer read as numbers. (#1172 @avsm)
 
 - http: `Header.get_transfer_encoding` treats a body as chunked when
   `chunked` is the final transfer coding.
   `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
-  fall back to `Content-Length` or to an unknown length (@avsm)
+  fall back to `Content-Length` or to an unknown length. (#1173 @avsm)
 
 - cohttp-bench: the `lwt_unix_server` and `async_server` benchmarks listen
   on the loopback interface only, like `eio_server` and
-  `lwt_unix_server_new`. They used to listen on all interfaces. (@avsm)
+  `lwt_unix_server_new`. They used to listen on all interfaces. (#1175 @avsm)
 
 - The Lwt, Async and Eio clients skip interim 1xx responses, such as
   `100 Continue` or `103 Early Hints`, and wait for the final response.
-  They still return `101 Switching Protocols` as the response. (@avsm)
+  They still return `101 Switching Protocols` as the response.
+  (#1176, #1201 @avsm)
 
 - cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
   `Content-Length` it announced, which is the size of the file when it was
   opened. If the file grew while it was being sent, the extra bytes used to
-  be sent too which corrupted subsequent responses. (@avsm)
+  be sent too which corrupted subsequent responses. (#1177 @avsm)
 
 - In cohttp-async, the internal `Client.read_response` now takes the request
   method and resolves to `(response, pipe, finished)`. The internal
@@ -262,7 +267,7 @@
   the handler closed the body pipe early. The next request used to be read
   while the body was still being read from the same connection, which failed
   the connection. `Client.Connection.request` (and so `Client.callv`) waits
-  in the same way before it reads the next response. (@avsm)
+  in the same way before it reads the next response. (#1184 @avsm)
 
 - cohttp-server-lwt-unix: a chunked request body is now read to its end.
   The server used to stop after the first chunk, or after any partial read
