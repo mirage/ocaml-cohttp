@@ -37,6 +37,55 @@ module Source = struct
             res
 end
 
+(* libcurl delivers complete lines, including any interim responses and
+   trailers. A short return from the callback reports a parse error to curl. *)
+let response_headers on_response =
+  let state = ref `Status in
+  let fields = ref [] in
+  fun line ->
+    let len = String.length line in
+    match !state with
+    | `Done -> len
+    | `Status -> (
+        match String.split_on_char ' ' (String.trim line) with
+        | version :: code :: _ -> (
+            match int_of_string_opt code with
+            | Some n when n >= 100 && n <= 999 ->
+                state := `Fields (Http.Version.of_string version, n);
+                len
+            | _ -> 0)
+        | _ -> 0)
+    | `Fields (version, code) -> (
+        match line with
+        | "\r\n" | "\n" ->
+            let headers =
+              List.rev_map
+                (fun (k, parts) -> (k, String.concat " " (List.rev parts)))
+                !fields
+              |> Http.Header.of_list
+            in
+            fields := [];
+            if code < 200 && code <> 101 then state := `Status
+            else (
+              state := `Done;
+              on_response
+                (Http.Response.make ~version ~status:(Http.Status.of_int code)
+                   ~headers ()));
+            len
+        | _ when len > 0 && (line.[0] = ' ' || line.[0] = '\t') -> (
+            (* Unfold an obsolete continuation into the preceding value. *)
+            match !fields with
+            | [] -> 0
+            | (k, parts) :: rest ->
+                fields := (k, String.trim line :: parts) :: rest;
+                len)
+        | _ -> (
+            match Stringext.cut line ~on:":" with
+            | None | Some ("", _) -> 0
+            | Some (k, v) ->
+                fields := (String.trim k, [ String.trim v ]) :: !fields;
+                len))
+
 module Request = struct
   type 'a t = {
     curl : Curl.t;
@@ -61,7 +110,6 @@ module Request = struct
 
   let create (type a) ?timeout_ms ?headers method_ ~uri ~(input : Source.t)
       ~(output : a Sink.t) ~on_response : a t =
-    let response_header_acc = ref [] in
     let response_body = ref None in
     let h = Curl.init () in
     Curl.setopt h (CURLOPT_URL uri);
@@ -84,47 +132,7 @@ module Request = struct
           in
           Curl.setopt h (CURLOPT_HTTPHEADER headers)
     in
-    Curl.setopt h
-      (CURLOPT_HEADERFUNCTION
-         (let status_code_ready = ref false in
-          let response_http_version = ref None in
-          fun header ->
-            (match !status_code_ready with
-            | false ->
-                (match String.split_on_char ' ' header with
-                | v :: _ ->
-                    response_http_version := Some (Http.Version.of_string v)
-                | _ -> (* TODO *) invalid_arg "invalid request");
-                status_code_ready := true
-            | true -> (
-                match header with
-                | "\r\n" ->
-                    let response =
-                      let headers =
-                        Http.Header.of_list_rev !response_header_acc
-                      in
-                      response_header_acc := [];
-                      let status =
-                        match Curl.getinfo h CURLINFO_HTTP_CODE with
-                        | CURLINFO_Long l -> Http.Status.of_int l
-                        | _ -> assert false
-                      in
-                      let version =
-                        match !response_http_version with
-                        | None -> assert false
-                        | Some v -> v
-                      in
-                      Http.Response.make ~version ~status ~headers ()
-                    in
-                    on_response response
-                | _ ->
-                    let k, v =
-                      match Stringext.cut header ~on:":" with
-                      | None -> invalid_arg "proper abort needed"
-                      | Some (k, v) -> (String.trim k, String.trim v)
-                    in
-                    response_header_acc := (k, v) :: !response_header_acc));
-            String.length header));
+    Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers on_response));
     Curl.setopt h (CURLOPT_READFUNCTION (Source.to_curl_callback input));
     Curl.setopt h
       (CURLOPT_WRITEFUNCTION

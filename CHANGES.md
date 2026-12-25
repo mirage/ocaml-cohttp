@@ -175,6 +175,9 @@
 - cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
   and 0.10.1. (#1164 @balat @talex5)
 
+- cohttp-curl skips interim 1xx responses except 101, unfolds continued
+  response fields and delivers the final response only once. (@avsm)
+
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
   and the writer of the connection no longer raises EPIPE or ECONNRESET to its

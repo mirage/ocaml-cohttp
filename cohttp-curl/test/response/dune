@@ -1,0 +1,4 @@
+(test
+ (name test_response)
+ (package cohttp-curl)
+ (libraries cohttp-curl curl http unix threads))
