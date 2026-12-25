@@ -131,6 +131,10 @@
 - The Lwt and Async curl clients return a body error if a transfer fails after
   the response headers arrive. This used to raise an exception. (@avsm)
 
+- cohttp-curl-lwt and cohttp-curl-async: `Sink.string` buffers at most 64 MiB,
+  and a larger body is an error. It used to have no limit. Use
+  `Sink.string_with_limit ~max_bytes` to set another limit. (@avsm)
+
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
   or negative. Such clients used to loop forever on non-empty response

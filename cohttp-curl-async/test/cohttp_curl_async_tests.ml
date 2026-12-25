@@ -43,7 +43,9 @@ let test =
           fun () ->
             let uri = Uri.to_string uri in
             let input = Cohttp_curl_async.Source.empty in
-            let output = Cohttp_curl_async.Sink.string in
+            let output =
+              Cohttp_curl_async.Sink.string_with_limit ~max_bytes:10
+            in
             let ctx = Cohttp_curl_async.Context.create () in
             let req =
               Cohttp_curl_async.Request.create `GET ~uri ~input ~output
@@ -56,6 +58,9 @@ let test =
             in
             Curl.cleanup (Cohttp_curl_async.Response.Expert.curl resp);
             Alcotest.check Alcotest.string "test 1" body "hello curl" );
+        ( "body limit after headers",
+          body_error uri (Cohttp_curl_async.Sink.string_with_limit ~max_bytes:9)
+        );
         ( "truncated body after headers",
           body_error (Uri.with_path uri "/short") Cohttp_curl_async.Sink.string
         );

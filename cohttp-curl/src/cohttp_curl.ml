@@ -1,7 +1,14 @@
 module Sink = struct
-  type _ t = String : string t | Discard : unit t
+  type _ t = String : int -> string t | Discard : unit t
 
-  let string = String
+  let string_with_limit ~max_bytes =
+    if max_bytes < 0 || max_bytes > Sys.max_string_length then
+      invalid_arg "Sink.string_with_limit: invalid byte limit";
+    String max_bytes
+
+  let string =
+    string_with_limit ~max_bytes:(min Sys.max_string_length (64 * 1024 * 1024))
+
   let discard = Discard
 end
 
@@ -100,7 +107,7 @@ module Request = struct
     | Discard ->
         assert (t.body_buffer = None);
         ()
-    | String ->
+    | String _ ->
         let res =
           Buffer.contents
             (match t.body_buffer with None -> assert false | Some s -> s)
@@ -166,12 +173,17 @@ module Request = struct
       (CURLOPT_WRITEFUNCTION
          (match output with
          | Discard -> fun s -> String.length s
-         | String ->
-             let buf = Buffer.create 128 in
+         | String max_bytes ->
+             let buf = Buffer.create (min 128 max_bytes) in
              response_body := Some buf;
              fun s ->
-               Buffer.add_string buf s;
-               String.length s));
+               let len = String.length s in
+               if len > max_bytes - Buffer.length buf then (
+                 Buffer.reset buf;
+                 0)
+               else (
+                 Buffer.add_string buf s;
+                 len)));
     (match timeout_ms with
     | None -> ()
     | Some tms -> Curl.setopt h (CURLOPT_TIMEOUTMS tms));

@@ -46,7 +46,7 @@ let test =
           fun () ->
             let uri = Uri.to_string uri in
             let input = Cohttp_curl_lwt.Source.empty in
-            let output = Cohttp_curl_lwt.Sink.string in
+            let output = Cohttp_curl_lwt.Sink.string_with_limit ~max_bytes:10 in
             let ctx = Cohttp_curl_lwt.Context.create () in
             let req = Cohttp_curl_lwt.Request.create `GET ~uri ~input ~output in
             let resp = Cohttp_curl_lwt.submit ctx req in
@@ -66,6 +66,9 @@ let test =
             let+ body = Cohttp_curl_lwt.Response.body resp in
             Curl.cleanup (Cohttp_curl_lwt.Response.Expert.curl resp);
             check_error body );
+        ( "body limit after headers",
+          body_error uri (Cohttp_curl_lwt.Sink.string_with_limit ~max_bytes:9)
+        );
         ( "truncated body after headers",
           body_error (Uri.with_path uri "/short") Cohttp_curl_lwt.Sink.string );
       ])
