@@ -62,7 +62,7 @@ let read_response ic =
 
 (* libcurl delivers complete lines, including any interim responses and
    trailers. A short return from the callback reports a parse error to curl. *)
-let response_headers on_response =
+let response_headers curl on_response =
   let head = Buffer.create 1024 in
   let finished = ref false in
   fun line ->
@@ -77,6 +77,9 @@ let response_headers on_response =
           match read_response ic with
           | None -> 0
           | Some response when Cohttp.Response.Private.is_interim response ->
+              len
+          | Some _ when Curl.get_httpcode curl = 0 ->
+              (* A proxy's reply to CONNECT: curl keeps its status apart. *)
               len
           | Some response ->
               finished := true;
@@ -158,7 +161,7 @@ module Request = struct
           in
           Curl.setopt h (CURLOPT_HTTPHEADER headers)
     in
-    Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers on_response));
+    Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers h on_response));
     Curl.setopt h (CURLOPT_READFUNCTION (Source.to_curl_callback input));
     Curl.setopt h
       (CURLOPT_WRITEFUNCTION
