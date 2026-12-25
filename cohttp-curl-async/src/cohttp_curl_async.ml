@@ -175,7 +175,7 @@ module Request = struct
       in
       Cohttp_curl.Request.create ?timeout_ms ?headers method_ ~uri ~input
         ~output ~on_response:(fun response ->
-          Ivar.fill_exn response_ready (Ok response))
+          Ivar.fill_if_empty response_ready (Ok response))
     in
     { base; response_ready; body_ready }
 end

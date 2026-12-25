@@ -161,7 +161,9 @@ module Request = struct
     let wt_body = Lwt.protected wt_body in
     let base =
       Cohttp_curl.Request.create ?timeout_ms ?headers method_ ~uri ~input
-        ~output ~on_response:(fun resp -> Lwt.wakeup wk_response (Ok resp))
+        ~output ~on_response:(fun resp ->
+          if Lwt.is_sleeping wt_response then
+            Lwt.wakeup_later wk_response (Ok resp))
     in
     { base; wt_response; wk_body; wt_body; wk_response }
 end
@@ -184,7 +186,9 @@ let submit (type a) context (request : a Request.t) : a Response.t =
     | Curl.CURLE_OK -> Ok (Cohttp_curl.Request.body request.base : a)
     | code ->
         let error = Error (Error.create code) in
-        Lwt.wakeup_later request.wk_response error;
+        (* A transfer can fail after the response headers were delivered. *)
+        if Lwt.is_sleeping request.wt_response then
+          Lwt.wakeup_later request.wk_response error;
         error
   in
   { Response.body; response = request.wt_response; curl }

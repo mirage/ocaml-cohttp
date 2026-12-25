@@ -6,13 +6,35 @@ open Async_kernel
 let ( let+ ) x f = Deferred.map x ~f
 let ( let* ) x f = Deferred.bind x ~f
 
-let server =
-  List.map Cohttp_async_test.const
-    [
-      (let body : Body.t = Body.of_string "hello curl" in
-       Server.respond `OK ~body);
-    ]
-  |> Cohttp_async_test.response_sequence
+let server req body =
+  if Http.Request.resource req = "/short" then
+    let headers =
+      Http.Header.of_list [ ("content-length", "10"); ("connection", "close") ]
+    in
+    let rsp = Http.Response.make ~headers () in
+    Cohttp_async_test.expert ~rsp
+      (fun _ oc ->
+        Async_unix.Writer.write oc "short";
+        Async_unix.Writer.close oc)
+      req body
+  else
+    let reply =
+      let body = Body.of_string "hello curl" in
+      Server.respond `OK ~body
+    in
+    Cohttp_async_test.const reply req body
+
+let body_error uri output () =
+  let module C = Cohttp_curl_async in
+  let req =
+    C.Request.create `GET ~uri:(Uri.to_string uri) ~input:C.Source.empty ~output
+  in
+  let resp = C.submit (C.Context.create ()) req in
+  let* headers = C.Response.response resp in
+  let+ body = C.Response.body resp in
+  Curl.cleanup (C.Response.Expert.curl resp);
+  assert (Result.is_ok headers);
+  assert (Result.is_error body)
 
 let test =
   Cohttp_async_test.test_server_s ~port:25_290 server (fun uri ->
@@ -32,7 +54,11 @@ let test =
               | Ok s -> s
               | Error _ -> assert false
             in
+            Curl.cleanup (Cohttp_curl_async.Response.Expert.curl resp);
             Alcotest.check Alcotest.string "test 1" body "hello curl" );
+        ( "truncated body after headers",
+          body_error (Uri.with_path uri "/short") Cohttp_curl_async.Sink.string
+        );
       ])
 
 let _ =

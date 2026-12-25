@@ -3,13 +3,35 @@ module Body = Cohttp_lwt.Body
 open Lwt.Syntax
 open Lwt.Infix
 
-let server =
-  List.map Cohttp_lwt_unix_test.const
-    [
-      (let body : Body.t = Body.of_string "hello curl" in
-       Server.respond ~status:`OK ~body ());
-    ]
-  |> Cohttp_lwt_unix_test.response_sequence
+let server req body =
+  if Http.Request.resource req = "/short" then
+    let headers =
+      Http.Header.of_list [ ("content-length", "10"); ("connection", "close") ]
+    in
+    let rsp = Http.Response.make ~headers () in
+    Cohttp_lwt_unix_test.expert ~rsp
+      (fun _ oc ->
+        let* () = Lwt_io.write oc "short" in
+        Lwt_io.close oc)
+      req body
+  else
+    let reply =
+      let body = Body.of_string "hello curl" in
+      Server.respond ~status:`OK ~body ()
+    in
+    Cohttp_lwt_unix_test.const reply req body
+
+let body_error uri output () =
+  let module C = Cohttp_curl_lwt in
+  let req =
+    C.Request.create `GET ~uri:(Uri.to_string uri) ~input:C.Source.empty ~output
+  in
+  let resp = C.submit (C.Context.create ()) req in
+  let* headers = C.Response.response resp in
+  let+ body = C.Response.body resp in
+  Curl.cleanup (C.Response.Expert.curl resp);
+  assert (Result.is_ok headers);
+  assert (Result.is_error body)
 
 let check_error = function Ok _ -> failwith "expected error" | Error _ -> ()
 
@@ -29,6 +51,7 @@ let test =
             let req = Cohttp_curl_lwt.Request.create `GET ~uri ~input ~output in
             let resp = Cohttp_curl_lwt.submit ctx req in
             let+ body = Cohttp_curl_lwt.Response.body resp >|= without_error in
+            Curl.cleanup (Cohttp_curl_lwt.Response.Expert.curl resp);
             Alcotest.check Alcotest.string "test 1" body "hello curl" );
         ( "failing request",
           fun () ->
@@ -41,7 +64,10 @@ let test =
             let* http_resp = Cohttp_curl_lwt.Response.response resp in
             check_error http_resp;
             let+ body = Cohttp_curl_lwt.Response.body resp in
+            Curl.cleanup (Cohttp_curl_lwt.Response.Expert.curl resp);
             check_error body );
+        ( "truncated body after headers",
+          body_error (Uri.with_path uri "/short") Cohttp_curl_lwt.Sink.string );
       ])
 
 let _ = test |> Cohttp_lwt_unix_test.run_async_tests |> Lwt_main.run
