@@ -44,54 +44,45 @@ module Source = struct
             res
 end
 
+module String_io = Cohttp.Private.String_io
+module Header_io = Cohttp.Private.Header_io.Make (String_io.M)
+
+(* [Cohttp.Response] only reads HTTP/1 status lines, but curl also reports
+   "HTTP/2 200". *)
+let read_response ic =
+  match Option.map (String.split_on_char ' ') (String_io.M.read_line ic) with
+  | Some (version :: code :: _) -> (
+      match (int_of_string_opt code, Header_io.read ic) with
+      | Some code, `Ok headers ->
+          let version = Http.Version.of_string version in
+          let status = Http.Status.of_int code in
+          Some (Http.Response.make ~version ~status ~headers ())
+      | _ -> None)
+  | _ -> None
+
 (* libcurl delivers complete lines, including any interim responses and
    trailers. A short return from the callback reports a parse error to curl. *)
 let response_headers on_response =
-  let state = ref `Status in
-  let fields = ref [] in
+  let head = Buffer.create 1024 in
+  let finished = ref false in
   fun line ->
     let len = String.length line in
-    match !state with
-    | `Done -> len
-    | `Status -> (
-        match String.split_on_char ' ' (String.trim line) with
-        | version :: code :: _ -> (
-            match int_of_string_opt code with
-            | Some n when n >= 100 && n <= 999 ->
-                state := `Fields (Http.Version.of_string version, n);
-                len
-            | _ -> 0)
-        | _ -> 0)
-    | `Fields (version, code) -> (
-        match line with
-        | "\r\n" | "\n" ->
-            let headers =
-              List.rev_map
-                (fun (k, parts) -> (k, String.concat " " (List.rev parts)))
-                !fields
-              |> Http.Header.of_list
-            in
-            fields := [];
-            if code < 200 && code <> 101 then state := `Status
-            else (
-              state := `Done;
-              on_response
-                (Http.Response.make ~version ~status:(Http.Status.of_int code)
-                   ~headers ()));
-            len
-        | _ when len > 0 && (line.[0] = ' ' || line.[0] = '\t') -> (
-            (* Unfold an obsolete continuation into the preceding value. *)
-            match !fields with
-            | [] -> 0
-            | (k, parts) :: rest ->
-                fields := (k, String.trim line :: parts) :: rest;
-                len)
-        | _ -> (
-            match Stringext.cut line ~on:":" with
-            | None | Some ("", _) -> 0
-            | Some (k, v) ->
-                fields := (String.trim k, [ String.trim v ]) :: !fields;
-                len))
+    if !finished then len
+    else (
+      Buffer.add_string head line;
+      match line with
+      | "\r\n" | "\n" -> (
+          let ic = String_io.open_in (Buffer.contents head) in
+          Buffer.clear head;
+          match read_response ic with
+          | None -> 0
+          | Some response when Cohttp.Response.Private.is_interim response ->
+              len
+          | Some response ->
+              finished := true;
+              on_response response;
+              len)
+      | _ -> len)
 
 module Request = struct
   type 'a t = {

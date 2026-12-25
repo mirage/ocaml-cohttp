@@ -187,7 +187,9 @@
   and 0.10.1. (#1164 @balat @talex5)
 
 - cohttp-curl skips interim 1xx responses except 101, unfolds continued
-  response fields and delivers the final response only once. (@avsm)
+  response fields and delivers the final response only once. It now depends on
+  cohttp for its header parser, so header lines that together exceed 16 KiB
+  are an error. (@avsm)
 
 - cohttp-curl-async stops watching sockets when curl releases them and
   rounds positive timeouts up to the next millisecond. A sub-millisecond
