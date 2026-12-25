@@ -64,6 +64,8 @@ module Request : sig
     input:Source.t (** request body *) ->
     output:'a Sink.t (** response body *) ->
     'a t
+  (** Requests and redirects are restricted to HTTP and HTTPS.
+      @raise Invalid_argument for invalid method or header characters. *)
 
   module Expert : sig
     val curl : _ t -> Curl.t

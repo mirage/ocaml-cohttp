@@ -117,6 +117,10 @@
   not match the requested hostname. If you pass `ssl_config`, its
   verification policy still applies. (#1194 @avsm)
 
+- The curl clients restrict requests and redirects to HTTP and HTTPS.
+  Request creation raises `Invalid_argument` for invalid HTTP methods,
+  field names or field values. (@avsm)
+
 - cohttp-lwt: when the server closes a connection before answering a
   request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
   PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,

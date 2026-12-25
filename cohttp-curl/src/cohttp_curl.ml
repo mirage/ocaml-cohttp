@@ -108,12 +108,40 @@ module Request = struct
         t.body_buffer <- None;
         res
 
+  (* RFC 9110 section 5.6.2 *)
+  let check_token s =
+    let invalid () = invalid_arg "Invalid HTTP method or field name" in
+    if s = "" then invalid ();
+    String.iter
+      (function
+        | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' -> ()
+        | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_'
+        | '`' | '|' | '~' ->
+            ()
+        | _ -> invalid ())
+      s
+
+  let check_header name value =
+    check_token name;
+    String.iter
+      (function
+        | '\000' .. '\008' | '\010' .. '\031' | '\127' ->
+            invalid_arg "Invalid HTTP field value"
+        | _ -> ())
+      value
+
   let create (type a) ?timeout_ms ?headers method_ ~uri ~(input : Source.t)
       ~(output : a Sink.t) ~on_response : a t =
+    let meth = Http.Method.to_string method_ in
+    check_token meth;
+    Option.iter (Http.Header.iter check_header) headers;
     let response_body = ref None in
     let h = Curl.init () in
+    let protocols = [ Curl.CURLPROTO_HTTP; Curl.CURLPROTO_HTTPS ] in
+    Curl.setopt h (CURLOPT_PROTOCOLS protocols);
+    Curl.setopt h (CURLOPT_REDIR_PROTOCOLS protocols);
     Curl.setopt h (CURLOPT_URL uri);
-    Curl.setopt h (CURLOPT_CUSTOMREQUEST (Http.Method.to_string method_));
+    Curl.setopt h (CURLOPT_CUSTOMREQUEST meth);
     let () =
       match headers with
       | None -> ()
