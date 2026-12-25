@@ -182,6 +182,10 @@
 - cohttp-curl skips interim 1xx responses except 101, unfolds continued
   response fields and delivers the final response only once. (@avsm)
 
+- cohttp-curl-async stops watching sockets when curl releases them and
+  rounds positive timeouts up to the next millisecond. A sub-millisecond
+  timeout used to disable the timeout. (@avsm)
+
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
   and the writer of the connection no longer raises EPIPE or ECONNRESET to its

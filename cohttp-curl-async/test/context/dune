@@ -1,0 +1,13 @@
+(test
+ (name test_context)
+ (package cohttp-curl-async)
+ (libraries
+  cohttp_curl_async
+  cohttp_async_test
+  cohttp-async
+  http
+  async_kernel
+  async_unix
+  core
+  curl
+  uri))

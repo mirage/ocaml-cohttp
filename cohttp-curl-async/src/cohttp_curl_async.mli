@@ -60,7 +60,9 @@ module Request : sig
       handled. *)
 
   val create :
-    ?timeout:Core.Time_float.Span.t (** timeout for the request *) ->
+    ?timeout:Core.Time_float.Span.t
+      (** Positive durations round up to milliseconds. Zero disables the
+          timeout. *) ->
     ?headers:Http.Header.t (** http headers *) ->
     Http.Method.t (** http method *) ->
     uri:string (** uri *) ->
