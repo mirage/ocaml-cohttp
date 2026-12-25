@@ -1,0 +1,17 @@
+(test
+ (name test_hegel_lwt)
+ (package cohttp-lwt-unix)
+ (build_if %{lib-available:cohttp_hegel})
+ (deps
+  (env_var HEGEL_TEST_CASES)
+  (env_var HEGEL_SEED))
+ (libraries
+  cohttp_hegel
+  http
+  cohttp-lwt
+  cohttp-lwt-unix
+  conduit-lwt-unix
+  lwt
+  lwt.unix
+  uri
+  alcotest))

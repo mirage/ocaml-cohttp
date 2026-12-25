@@ -1,6 +1,6 @@
 ; Property tests that use Hegel (https://hegel.dev). This library has a model of
-; HTTP messages and their generators. The tests of each package are in its
-; test/hegel directory.
+; HTTP messages, their generators, and the suites for a backend's server and
+; client. The tests of each package are in its test/hegel directory.
 ;
 ; "dune runtest" includes them if hegel is installed and the compiler is OCaml
 ; 5.5 or later, and skips them otherwise. No package depends on hegel, because
@@ -11,7 +11,7 @@
  (optional)
  (enabled_if
   (>= %{ocaml_version} 5.5))
- (libraries hegel http alcotest sexplib0))
+ (libraries hegel http alcotest sexplib0 unix threads.posix))
 
 ; Runs only the property tests.
 
@@ -20,5 +20,8 @@
  (enabled_if %{lib-available:cohttp_hegel})
  (deps
   (alias ../../http/test/hegel/runtest)
-  (alias ../../cohttp/test/hegel/runtest))
+  (alias ../../cohttp/test/hegel/runtest)
+  (alias ../../cohttp-lwt-unix/test/hegel/runtest)
+  (alias ../../cohttp-async/test/hegel/runtest)
+  (alias ../../cohttp-eio/tests/hegel/runtest))
  (action (progn)))
