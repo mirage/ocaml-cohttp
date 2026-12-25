@@ -1,0 +1,8 @@
+(test
+ (name test_hegel_http)
+ (package http)
+ (build_if %{lib-available:cohttp_hegel})
+ (deps
+  (env_var HEGEL_TEST_CASES)
+  (env_var HEGEL_SEED))
+ (libraries cohttp_hegel hegel http alcotest))
