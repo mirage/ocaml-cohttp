@@ -91,6 +91,12 @@
 
 (package
  (name cohttp-lwt-unix)
+ (conflicts
+  ; ocsigen/lwt#1172: getservbyname corrupts memory on macOS
+  (lwt
+   (or
+    (= 6.1.3)
+    (= 6.1.4))))
  (synopsis "CoHTTP implementation for Unix and Windows using Lwt")
  (description
   "An implementation of an HTTP client and server using the Lwt\nconcurrency library. See the `Cohttp_lwt_unix` module for information\non how to use this.\n\nAlthough the name implies that this only works under Unix, it\nshould also be fine under Windows too.\n\nThe accompanying `cohttp-curl-lwt`, `cohttp-proxy-lwt`, and\n`cohttp-server-lwt` command-line utilities ship in the separate\n`cohttp-lwt-unix-bin` package so that library consumers do not\ntransitively depend on `cmdliner`.")
