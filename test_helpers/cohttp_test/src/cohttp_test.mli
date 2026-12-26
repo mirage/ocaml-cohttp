@@ -23,13 +23,12 @@ module type S = sig
   (** A server that process requests using the provided specs in sequence and
       crashes on further requests *)
 
-  val temp_server : ?port:int -> spec -> (Uri.t -> 'a io) -> 'a io
+  val temp_server : spec -> (Uri.t -> 'a io) -> 'a io
   (** Create a temporary server according to spec that lives until the callback
       thread is determined. The uri provided in the callback should be the base
       uri for any requests made to the temp server *)
 
   val test_server_s :
-    ?port:int ->
     ?name:string ->
     spec ->
     (Uri.t -> (string * async_test) list) ->
@@ -40,9 +39,6 @@ module type S = sig
   val run_async_tests : OUnit.test io -> OUnit.test_results io
   (** Run an async unit test and return and print the result *)
 end
-
-val next_port : unit -> int
-(** Internal API. Subject to breakage *)
 
 val response_sequence :
   (string -> 'a) -> ('b -> 'c -> 'a) list -> 'b -> 'c -> 'a

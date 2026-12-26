@@ -7,7 +7,7 @@ let server req body =
     req body
 
 let test =
-  Cohttp_lwt_unix_test.test_server_s ~port:25191 server (fun uri ->
+  Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       let ctx = C.Context.create () in
       let start () =
         C.submit ctx

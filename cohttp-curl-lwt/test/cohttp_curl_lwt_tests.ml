@@ -64,7 +64,7 @@ let without_error = function
   | Error e -> failwith (Cohttp_curl_lwt.Error.message e)
 
 let test =
-  Cohttp_lwt_unix_test.test_server_s ~port:25_190 server (fun uri ->
+  Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       [
         ( "simple request",
           fun () ->

@@ -24,8 +24,15 @@ let response_sequence = Cohttp_test.response_sequence failwith
 let () = Debug.activate_debug ()
 let () = Logs.set_level (Some Info)
 
-let temp_server ?port spec callback =
-  let port = match port with None -> Cohttp_test.next_port () | Some p -> p in
+let temp_server spec callback =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_any, 0)) >>= fun () ->
+  Lwt_unix.listen socket 40;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
   let server =
     Server.make_response_action ~callback:(fun _ req body -> spec req body) ()
   in
@@ -33,7 +40,7 @@ let temp_server ?port spec callback =
   let server_failed, server_failed_wake = Lwt.task () in
   let server =
     Lwt.catch
-      (fun () -> Server.create ~backlog:40 ~mode:(`TCP (`Port port)) server)
+      (fun () -> Server.create ~mode:(`TCP (`Socket socket)) server)
       (function
         | Lwt.Canceled -> Lwt.return_unit
         | exn ->
@@ -45,8 +52,8 @@ let temp_server ?port spec callback =
   Lwt.cancel server;
   res
 
-let test_server_s ?port ?(name = "Cohttp Server Test") spec f =
-  temp_server ?port spec (fun uri ->
+let test_server_s ?(name = "Cohttp Server Test") spec f =
+  temp_server spec (fun uri ->
       Logs.info (fun f -> f "Test %s running on %s" name (Uri.to_string uri));
       let tests = f uri in
       let results =
