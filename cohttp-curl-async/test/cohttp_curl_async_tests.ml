@@ -25,6 +25,12 @@ let server req body =
         Async_unix.Writer.write oc "HTTP/1.1 200 OK\r\nX-Cut: a";
         Async_unix.Writer.close oc)
       req body
+  else if Http.Request.resource req = "/echo" then
+    let reply =
+      let* body = Body.to_string body in
+      Server.respond_string body
+    in
+    Cohttp_async_test.const reply req Body.empty
   else
     let reply =
       let body = Body.of_string "hello curl" in
@@ -64,6 +70,25 @@ let cut_headers uri () =
   | `Result headers -> assert (Result.is_error headers)
   | `Timeout -> failwith "no response"
 
+(* curl waits for 100 Continue before it sends a large body. *)
+let request_body uri () =
+  let module C = Cohttp_curl_async in
+  let ctx = C.Context.create () in
+  let uri = Uri.to_string (Uri.with_path uri "/echo") in
+  Deferred.List.iter ~how:`Sequential
+    [ "hello"; String.make 3_000_000 'a' ]
+    ~f:(fun sent ->
+      let req =
+        C.Request.create `POST ~uri ~input:(C.Source.string sent)
+          ~output:C.Sink.string
+      in
+      let resp = C.submit ctx req in
+      let+ received = C.Response.body resp in
+      Curl.cleanup (C.Response.Expert.curl resp);
+      match received with
+      | Ok received -> assert (received = sent)
+      | Error e -> failwith (C.Error.message e))
+
 let test =
   Cohttp_async_test.test_server_s ~port:25_290 server (fun uri ->
       [
@@ -93,6 +118,7 @@ let test =
           body_error (Uri.with_path uri "/short") Cohttp_curl_async.Sink.string
         );
         ("headers cut short", cut_headers uri);
+        ("request body", request_body uri);
       ])
 
 let _ =
