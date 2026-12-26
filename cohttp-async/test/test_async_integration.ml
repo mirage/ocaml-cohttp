@@ -219,6 +219,29 @@ let client_body_closed_early () =
   | `Result body -> assert_equal ~printer:Fn.id "second" body
   | `Timeout -> assert_failure "second request did not complete"
 
+(* A call fails if the server sends interim responses without end. *)
+let interim_limit () =
+  Async_unix.Tcp.Server.create ~on_handler_error:`Ignore
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun _ _ wr ->
+      Deferred.repeat_until_finished () (fun () ->
+          Async_unix.Writer.write wr "HTTP/1.1 103 Early Hints\r\n\r\n";
+          Deferred.any
+            [
+              (Async_unix.Writer.flushed wr >>| fun () -> `Repeat ());
+              (Async_unix.Writer.consumer_left wr >>| fun () -> `Finished ());
+            ]))
+  >>= fun server ->
+  let port = Async_unix.Tcp.Server.listening_on server in
+  let uri = Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port () in
+  Async_unix.Clock.with_timeout (span_ms 5000.)
+    (Monitor.try_with (fun () -> Client.get uri))
+  >>= fun result ->
+  Async_unix.Tcp.Server.close server >>| fun () ->
+  match result with
+  | `Result (Error _) -> ()
+  | `Result (Ok _) -> assert_failure "the call succeeded"
+  | `Timeout -> assert_failure "the call did not return"
+
 let one_shot_body_closed_early () =
   let disconnected = Ivar.create () in
   Async_unix.Tcp.Server.create ~on_handler_error:`Raise
@@ -271,6 +294,7 @@ let body_closed_early =
   [
     ("one-shot response closed early", one_shot_body_closed_early);
     ("HEAD length is metadata", head_without_body);
+    ("interim response limit", interim_limit);
     ("expect continue", expect_continue);
     ("server request body closed early", server_body_closed_early);
     ("client response body closed early", client_body_closed_early);

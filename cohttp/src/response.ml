@@ -149,5 +149,7 @@ module Private = struct
     let code = Code.code_of_status (status response) in
     code <> 101 && Code.is_informational code
 
+  let max_interim = 100
+
   module Make = Make
 end
