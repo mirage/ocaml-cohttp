@@ -1,6 +1,7 @@
 (test
  (name cohttp_curl_async_tests)
  (libraries
+  curl
   http
   core_kernel
   async_unix

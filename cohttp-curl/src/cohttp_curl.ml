@@ -1,7 +1,14 @@
 module Sink = struct
-  type _ t = String : string t | Discard : unit t
+  type _ t = String : int -> string t | Discard : unit t
 
-  let string = String
+  let string_with_limit ~max_bytes =
+    if max_bytes < 0 || max_bytes > Sys.max_string_length then
+      invalid_arg "Sink.string_with_limit: invalid byte limit";
+    String max_bytes
+
+  let string =
+    string_with_limit ~max_bytes:(min Sys.max_string_length (64 * 1024 * 1024))
+
   let discard = Discard
 end
 
@@ -37,6 +44,49 @@ module Source = struct
             res
 end
 
+module String_io = Cohttp.Private.String_io
+module Header_io = Cohttp.Private.Header_io.Make (String_io.M)
+
+(* [Cohttp.Response] only reads HTTP/1 status lines, but curl also reports
+   "HTTP/2 200". *)
+let read_response ic =
+  match Option.map (String.split_on_char ' ') (String_io.M.read_line ic) with
+  | Some (version :: code :: _) -> (
+      match (int_of_string_opt code, Header_io.read ic) with
+      | Some code, `Ok headers ->
+          let version = Http.Version.of_string version in
+          let status = Http.Status.of_int code in
+          Some (Http.Response.make ~version ~status ~headers ())
+      | _ -> None)
+  | _ -> None
+
+(* libcurl delivers complete lines, including any interim responses and
+   trailers. A short return from the callback reports a parse error to curl. *)
+let response_headers curl on_response =
+  let head = Buffer.create 1024 in
+  let finished = ref false in
+  fun line ->
+    let len = String.length line in
+    if !finished then len
+    else (
+      Buffer.add_string head line;
+      match line with
+      | "\r\n" | "\n" -> (
+          let ic = String_io.open_in (Buffer.contents head) in
+          Buffer.clear head;
+          match read_response ic with
+          | None -> 0
+          | Some response when Cohttp.Response.Private.is_interim response ->
+              len
+          | Some _ when Curl.get_httpcode curl = 0 ->
+              (* A proxy's reply to CONNECT: curl keeps its status apart. *)
+              len
+          | Some response ->
+              finished := true;
+              on_response response;
+              len)
+      | _ -> len)
+
 module Request = struct
   type 'a t = {
     curl : Curl.t;
@@ -51,7 +101,7 @@ module Request = struct
     | Discard ->
         assert (t.body_buffer = None);
         ()
-    | String ->
+    | String _ ->
         let res =
           Buffer.contents
             (match t.body_buffer with None -> assert false | Some s -> s)
@@ -59,13 +109,40 @@ module Request = struct
         t.body_buffer <- None;
         res
 
+  (* RFC 9110 section 5.6.2 *)
+  let check_token s =
+    let invalid () = invalid_arg "Invalid HTTP method or field name" in
+    if s = "" then invalid ();
+    String.iter
+      (function
+        | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' -> ()
+        | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_'
+        | '`' | '|' | '~' ->
+            ()
+        | _ -> invalid ())
+      s
+
+  let check_header name value =
+    check_token name;
+    String.iter
+      (function
+        | '\000' .. '\008' | '\010' .. '\031' | '\127' ->
+            invalid_arg "Invalid HTTP field value"
+        | _ -> ())
+      value
+
   let create (type a) ?timeout_ms ?headers method_ ~uri ~(input : Source.t)
       ~(output : a Sink.t) ~on_response : a t =
-    let response_header_acc = ref [] in
+    let meth = Http.Method.to_string method_ in
+    check_token meth;
+    Option.iter (Http.Header.iter check_header) headers;
     let response_body = ref None in
     let h = Curl.init () in
+    let protocols = [ Curl.CURLPROTO_HTTP; Curl.CURLPROTO_HTTPS ] in
+    Curl.setopt h (CURLOPT_PROTOCOLS protocols);
+    Curl.setopt h (CURLOPT_REDIR_PROTOCOLS protocols);
     Curl.setopt h (CURLOPT_URL uri);
-    Curl.setopt h (CURLOPT_CUSTOMREQUEST (Http.Method.to_string method_));
+    Curl.setopt h (CURLOPT_CUSTOMREQUEST meth);
     let () =
       match headers with
       | None -> ()
@@ -84,58 +161,23 @@ module Request = struct
           in
           Curl.setopt h (CURLOPT_HTTPHEADER headers)
     in
-    Curl.setopt h
-      (CURLOPT_HEADERFUNCTION
-         (let status_code_ready = ref false in
-          let response_http_version = ref None in
-          fun header ->
-            (match !status_code_ready with
-            | false ->
-                (match String.split_on_char ' ' header with
-                | v :: _ ->
-                    response_http_version := Some (Http.Version.of_string v)
-                | _ -> (* TODO *) invalid_arg "invalid request");
-                status_code_ready := true
-            | true -> (
-                match header with
-                | "\r\n" ->
-                    let response =
-                      let headers =
-                        Http.Header.of_list_rev !response_header_acc
-                      in
-                      response_header_acc := [];
-                      let status =
-                        match Curl.getinfo h CURLINFO_HTTP_CODE with
-                        | CURLINFO_Long l -> Http.Status.of_int l
-                        | _ -> assert false
-                      in
-                      let version =
-                        match !response_http_version with
-                        | None -> assert false
-                        | Some v -> v
-                      in
-                      Http.Response.make ~version ~status ~headers ()
-                    in
-                    on_response response
-                | _ ->
-                    let k, v =
-                      match Stringext.cut header ~on:":" with
-                      | None -> invalid_arg "proper abort needed"
-                      | Some (k, v) -> (String.trim k, String.trim v)
-                    in
-                    response_header_acc := (k, v) :: !response_header_acc));
-            String.length header));
+    Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers h on_response));
     Curl.setopt h (CURLOPT_READFUNCTION (Source.to_curl_callback input));
     Curl.setopt h
       (CURLOPT_WRITEFUNCTION
          (match output with
          | Discard -> fun s -> String.length s
-         | String ->
-             let buf = Buffer.create 128 in
+         | String max_bytes ->
+             let buf = Buffer.create (min 128 max_bytes) in
              response_body := Some buf;
              fun s ->
-               Buffer.add_string buf s;
-               String.length s));
+               let len = String.length s in
+               if len > max_bytes - Buffer.length buf then (
+                 Buffer.reset buf;
+                 0)
+               else (
+                 Buffer.add_string buf s;
+                 len)));
     (match timeout_ms with
     | None -> ()
     | Some tms -> Curl.setopt h (CURLOPT_TIMEOUTMS tms));

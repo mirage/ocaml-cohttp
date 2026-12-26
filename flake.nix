@@ -56,7 +56,7 @@
           };
           cohttp-curl = pkg {
             pname = "cohttp-curl";
-            propagatedBuildInputs = [ curl http stringext ];
+            propagatedBuildInputs = [ curl http cohttp ];
           };
           cohttp-curl-lwt = pkg {
             pname = "cohttp-curl-lwt";

@@ -117,12 +117,25 @@
   not match the requested hostname. If you pass `ssl_config`, its
   verification policy still applies. (#1194 @avsm)
 
+- The curl clients restrict requests and redirects to HTTP and HTTPS.
+  Request creation raises `Invalid_argument` for invalid HTTP methods,
+  field names or field values. (@avsm)
+
 - cohttp-lwt: when the server closes a connection before answering a
   request already sent, only idempotent methods (GET, HEAD, OPTIONS, TRACE,
   PUT, DELETE) fail with `Connection.Retry`. Other methods, such as POST,
   fail with `Failure` because the server may have processed the request.
   `Connection_cache` no longer retries these requests.
   (#1159, #1186 @balat @avsm)
+
+- The Lwt and Async curl clients return a body error if a transfer fails after
+  the response headers arrive. This used to raise an exception. If the server
+  closes the connection within the response headers, both the response and the
+  body are errors. The response used to never resolve. (@avsm)
+
+- cohttp-curl-lwt and cohttp-curl-async: `Sink.string` buffers at most 64 MiB,
+  and a larger body is an error. It used to have no limit. Use
+  `Sink.string_with_limit ~max_bytes` to set another limit. (@avsm)
 
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
@@ -175,6 +188,16 @@
 - cohttp-curl-lwt and cohttp-curl-async now build with both `curl` 0.10.0
   and 0.10.1. (#1164 @balat @talex5)
 
+- cohttp-curl skips interim 1xx responses except 101, unfolds continued
+  response fields and delivers the final response only once. For HTTPS through
+  a proxy, that is the response of the server, not the proxy's reply to
+  CONNECT. It now depends on cohttp for its header parser, so header lines that
+  together exceed 16 KiB are an error. (@avsm)
+
+- cohttp-curl-async stops watching sockets when curl releases them and
+  rounds positive timeouts up to the next millisecond. A sub-millisecond
+  timeout used to disable the timeout. (@avsm)
+
 - cohttp-async: when the server closes the connection while the client sends a
   request, the call fails, or returns the response that the server sent first,
   and the writer of the connection no longer raises EPIPE or ECONNRESET to its
@@ -188,6 +211,10 @@
 - cohttp-lwt: the client closes the connection when a response body is
   truncated or malformed, and fails the other calls on that connection. The
   connection used to stay open and those calls never resolved. (#1212 @avsm)
+
+- cohttp-curl-lwt tracks requests by curl handle. Cancelling a request
+  settles both promises without disturbing other requests. A multi error
+  fails the pending transfers once and removes their registrations. (@avsm)
 
 - cohttp-lwt: when a connection fails, for instance because it cannot be
   opened or the server resets it before answering, its calls now fail with the

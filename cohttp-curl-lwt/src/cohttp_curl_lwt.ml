@@ -33,19 +33,15 @@ module Context = struct
     mt : Curl.Multi.mt;
     wakeners : (Curl.t, Curl.curlCode Lwt.u) Hashtbl.t;
     all_events : (Unix.file_descr, Lwt_engine.event list) Hashtbl.t;
-    by_fd : (Unix.file_descr, Curl.t list) Hashtbl.t;
     mutable timer_event : Lwt_engine.event;
   }
 
   let unregister t curl =
-    Curl.get_activesocket curl
-    |> Option.iter (fun fd ->
-        match Hashtbl.find_opt t.by_fd fd with
-        | None -> ()
-        | Some curls ->
-            Hashtbl.replace t.by_fd fd (List.filter (fun c -> c = curl) curls));
-    Curl.Multi.remove t.mt curl;
-    Hashtbl.remove t.wakeners curl
+    if Hashtbl.mem t.wakeners curl then (
+      Hashtbl.remove t.wakeners curl;
+      Curl.Multi.remove t.mt curl;
+      true)
+    else false
 
   let create () =
     (* Most of this is taken from https://github.com/ygrek/ocurl/blob/master/curl_lwt.ml *)
@@ -54,7 +50,6 @@ module Context = struct
         mt = Curl.Multi.create ();
         wakeners = Hashtbl.create 32;
         all_events = Hashtbl.create 32;
-        by_fd = Hashtbl.create 32;
         timer_event = Lwt_engine.fake_event;
       }
     in
@@ -66,43 +61,42 @@ module Context = struct
           | None -> ()
           | Some w ->
               Hashtbl.remove t.wakeners h;
-              Lwt.wakeup w code);
+              Lwt.wakeup_later w code);
           finished ()
     in
-    let handle fd f =
-      match f () with
-      | (_ : int) -> finished ()
-      | exception exn -> (
-          match Hashtbl.find_opt t.by_fd fd with
-          | None -> ()
-          | Some curls ->
-              Hashtbl.remove t.by_fd fd;
-              List.iter
-                (fun curl ->
-                  match Hashtbl.find_opt t.wakeners curl with
-                  | None -> ()
-                  | Some w -> Lwt.wakeup_exn w exn)
-                curls)
+    (* A multi error leaves all pending transfers in an uncertain state.
+       A handle need not have a socket at registration, and connections can
+       be shared. Detach every handle before resuming any of the callers. *)
+    let fail_pending exn =
+      let pending = Hashtbl.fold (fun h w acc -> (h, w) :: acc) t.wakeners [] in
+      Hashtbl.clear t.wakeners;
+      List.iter
+        (fun (h, _) ->
+          try Curl.Multi.remove t.mt h
+          with Curl.Multi.CError _ | Curl.Multi.Error _ -> ())
+        pending;
+      List.iter (fun (_, w) -> Lwt.wakeup_later_exn w exn) pending
+    in
+    let handle f =
+      match f () with () -> finished () | exception exn -> fail_pending exn
     in
     let on_readable fd _ =
-      handle fd (fun () -> Curl.Multi.action t.mt fd EV_IN)
+      handle (fun () -> ignore (Curl.Multi.action t.mt fd EV_IN))
     in
     let on_writable fd _ =
-      handle fd (fun () -> Curl.Multi.action t.mt fd EV_OUT)
+      handle (fun () -> ignore (Curl.Multi.action t.mt fd EV_OUT))
     in
     let on_timer _ =
       Lwt_engine.stop_event t.timer_event;
       (* [action_timeout'] only exists since curl 0.10.1. *)
-      (try (Curl.Multi.action_timeout [@alert "-deprecated"]) t.mt
-       with exn ->
-         (* I'm not sure where to report this error *)
-         !Lwt.async_exception_hook exn);
-      finished ()
+      handle (fun () -> (Curl.Multi.action_timeout [@alert "-deprecated"]) t.mt)
     in
     Curl.Multi.set_timer_function t.mt (fun timeout ->
         Lwt_engine.stop_event t.timer_event;
         t.timer_event <-
-          Lwt_engine.on_timer (float_of_int timeout /. 1000.) false on_timer);
+          (if timeout < 0 then Lwt_engine.fake_event
+           else
+             Lwt_engine.on_timer (float_of_int timeout /. 1000.) false on_timer));
     Curl.Multi.set_socket_function t.mt (fun fd what ->
         (match Hashtbl.find_opt t.all_events fd with
         | None -> ()
@@ -124,14 +118,8 @@ module Context = struct
     t
 
   let register t curl wk =
-    Hashtbl.add t.wakeners curl wk;
     Curl.Multi.add t.mt curl;
-    match Curl.get_activesocket curl with
-    | None -> assert false
-    | Some fd -> (
-        match Hashtbl.find_opt t.by_fd fd with
-        | None -> Hashtbl.replace t.by_fd fd [ curl ]
-        | Some curls -> Hashtbl.replace t.by_fd fd (curl :: curls))
+    Hashtbl.add t.wakeners curl wk
 end
 
 module Method = Http.Method
@@ -173,23 +161,42 @@ module Request = struct
     let wt_body = Lwt.protected wt_body in
     let base =
       Cohttp_curl.Request.create ?timeout_ms ?headers method_ ~uri ~input
-        ~output ~on_response:(fun resp -> Lwt.wakeup wk_response (Ok resp))
+        ~output ~on_response:(fun resp ->
+          if Lwt.is_sleeping wt_response then
+            Lwt.wakeup_later wk_response (Ok resp))
     in
     { base; wt_response; wk_body; wt_body; wk_response }
 end
 
 let submit (type a) context (request : a Request.t) : a Response.t =
   let curl = Cohttp_curl.Request.curl request.base in
-  let cancel = lazy (Context.unregister context curl) in
-  Lwt.on_cancel request.wt_response (fun () -> Lazy.force cancel);
-  Lwt.on_cancel request.wt_body (fun () -> Lazy.force cancel);
+  let cancel () =
+    if Context.unregister context curl then (
+      Lwt.cancel request.wt_response;
+      Lwt.cancel request.wt_body)
+  in
+  Lwt.on_cancel request.wt_response cancel;
+  Lwt.on_cancel request.wt_body cancel;
+  Lwt.on_failure request.wt_body (fun exn ->
+      if Lwt.is_sleeping request.wt_response then
+        Lwt.wakeup_later_exn request.wk_response exn);
   Context.register context curl request.wk_body;
   let body =
     request.wt_body >|= function
-    | Curl.CURLE_OK -> Ok (Cohttp_curl.Request.body request.base : a)
+    | Curl.CURLE_OK when not (Lwt.is_sleeping request.wt_response) ->
+        Ok (Cohttp_curl.Request.body request.base : a)
     | code ->
-        let error = Error (Error.create code) in
-        Lwt.wakeup_later request.wk_response error;
+        let error =
+          Error
+            (Error.create
+               (match code with
+               (* curl accepts headers that the server cut short. *)
+               | CURLE_OK -> CURLE_FTP_WEIRD_SERVER_REPLY
+               | code -> code))
+        in
+        (* A transfer can fail after the response headers were delivered. *)
+        if Lwt.is_sleeping request.wt_response then
+          Lwt.wakeup_later request.wk_response error;
         error
   in
   { Response.body; response = request.wt_response; curl }
