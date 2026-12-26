@@ -109,32 +109,17 @@ module Request = struct
         t.body_buffer <- None;
         res
 
-  (* RFC 9110 section 5.6.2 *)
-  let check_token s =
-    let invalid () = invalid_arg "Invalid HTTP method or field name" in
-    if s = "" then invalid ();
-    String.iter
-      (function
-        | '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' -> ()
-        | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_'
-        | '`' | '|' | '~' ->
-            ()
-        | _ -> invalid ())
-      s
-
   let check_header name value =
-    check_token name;
-    String.iter
-      (function
-        | '\000' .. '\008' | '\010' .. '\031' | '\127' ->
-            invalid_arg "Invalid HTTP field value"
-        | _ -> ())
-      value
+    if not (Http.Private.Parser.is_token name) then
+      invalid_arg "Invalid HTTP field name";
+    if not (Http.Private.Parser.is_field_value value) then
+      invalid_arg "Invalid HTTP field value"
 
   let create (type a) ?timeout_ms ?headers method_ ~uri ~(input : Source.t)
       ~(output : a Sink.t) ~on_response : a t =
     let meth = Http.Method.to_string method_ in
-    check_token meth;
+    if not (Http.Private.Parser.is_token meth) then
+      invalid_arg "Invalid HTTP method";
     Option.iter (Http.Header.iter check_header) headers;
     let response_body = ref None in
     let h = Curl.init () in
