@@ -61,6 +61,12 @@
   value, path or domain contains `;`, CR, LF or NUL. These characters could
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
+- `Response.read` in cohttp returns `` `Invalid "Invalid Content-Length" `` when
+  the `Content-Length` of a response is not a number, or has several values that
+  differ. The clients used the last value, or read until the connection closed.
+  Equal values are joined into one, and `Content-Length` is removed from a
+  chunked response. (@avsm)
+
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
   when the header lines together exceed 16 KiB, counting all CRLFs. This
   bounds the memory used by many short header lines. The status line only has
