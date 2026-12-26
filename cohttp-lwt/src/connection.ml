@@ -105,16 +105,18 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
 
   let close = close_with Closed
 
+  let finalise connection =
+    if connection.finalised then Lwt.return_unit
+    else (
+      connection.finalised <- true;
+      connection.finalise connection)
+
   (* [shut connection state e] closes [connection] with [state], finalises it
      unless it already was, and fails its calls according to [e]. *)
   let shut connection state e =
     close_with state connection;
     Lwt.finalize
-      (fun () ->
-        if connection.finalised then Lwt.return_unit
-        else (
-          connection.finalised <- true;
-          connection.finalise connection))
+      (fun () -> finalise connection)
       (fun () ->
         queue_fail connection `In_flight e;
         queue_fail connection `Waiting e;
@@ -129,6 +131,41 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         Lwt.return_unit
     | Full channels -> connection.state <- Closing channels
     | Closing _ | Half _ | Closed | Failed _ -> ()
+
+  let in_background f =
+    Lwt.dont_wait f (fun exn ->
+        Log.warn (fun m ->
+            m "Finalising a connection: %s" (Printexc.to_string exn)))
+
+  let cancelled { res; _ } =
+    match Lwt.state res with Lwt.Fail Lwt.Canceled -> true | _ -> false
+
+  (* [cancel connection request] handles the cancellation of [request]. If it
+     was not sent, it only leaves the queue. Otherwise the calls after it would
+     wait for its response: [connection] takes no more calls, and closes once
+     the calls before it are done. *)
+  let cancel connection request =
+    let others =
+      Seq.filter (( != ) request) (Queue.to_seq connection.waiting)
+    in
+    let waiting = Queue.of_seq others in
+    let sent = Queue.length waiting = Queue.length connection.waiting in
+    Queue.clear connection.waiting;
+    Queue.transfer waiting connection.waiting;
+    let is_next =
+      match Queue.peek_opt connection.in_flight with
+      | Some next -> next == request
+      | None -> Queue.is_empty connection.waiting
+    in
+    if is_next then shut connection Closed Retry
+    else if sent then (
+      shutdown connection;
+      finalise connection >>= fun () ->
+      queue_fail connection `Waiting Retry;
+      Lwt.return_unit)
+    else (
+      Lwt_condition.broadcast connection.condition ();
+      Lwt.return_unit)
 
   let is_closed connection =
     match connection.state with
@@ -206,6 +243,10 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
             if connection.persistent = `False then (
               close_with Closed connection;
               Lwt.return_unit)
+            else if
+              Option.fold ~none:false ~some:cancelled
+                (Queue.peek_opt connection.in_flight)
+            then shut connection Closed Retry
             else reader connection
         | `Eof -> (
             match connection.state with
@@ -223,10 +264,11 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     let headers = match headers with Some h -> h | None -> Header.init () in
     match connection.state with
     | Connecting _ | Full _ ->
-        let res, res_r = Lwt.wait () in
-        Queue.push
-          { absolute_form; uri; meth; headers; body; res; res_r }
-          connection.waiting;
+        let res, res_r = Lwt.task () in
+        let request = { absolute_form; uri; meth; headers; body; res; res_r } in
+        Queue.push request connection.waiting;
+        Lwt.on_cancel res (fun () ->
+            in_background (fun () -> cancel connection request));
         Lwt_condition.broadcast connection.condition ();
         res
     | Closing _ | Half _ | Closed | Failed _ -> raise Retry
@@ -325,12 +367,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
 
   (* [fail connection e] handles a failure [e] of the setup, the reader or the
      writer of [connection]. *)
-  let fail connection e =
-    Lwt.dont_wait
-      (fun () -> shut connection (Failed e) e)
-      (fun exn ->
-        Log.warn (fun m ->
-            m "Finalising a failed connection: %s" (Printexc.to_string exn)))
+  let fail connection e = in_background (fun () -> shut connection (Failed e) e)
 
   let create ?(finalise = fun _ -> Lwt.return_unit) ?persistent
       ?(ctx = Lazy.force Net.default_ctx) endp =
@@ -371,6 +408,8 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
         let channels =
           Net.connect_client ~ctx client >>= fun (_, ic, oc) -> return (ic, oc)
         in
+        (* No connection owns the channels of [proxy] if the setup fails. *)
+        Lwt.on_failure channels (fun _ -> close proxy);
         let connection =
           {
             finalise;
