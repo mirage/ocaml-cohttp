@@ -507,5 +507,13 @@ module Private : sig
 
     val parse_chunk_length :
       ?pos:int -> ?len:int -> string -> (int64 * int, error) result
+
+    val is_token : string -> bool
+    (** Whether a string can be sent as a method or a field name (RFC 9110,
+        section 5.6.2). *)
+
+    val is_field_value : string -> bool
+    (** Whether a string can be sent as a field value: it has no control
+        character other than HTAB (RFC 9110, section 5.5). *)
   end
 end

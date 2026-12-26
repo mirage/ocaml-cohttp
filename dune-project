@@ -301,9 +301,10 @@
   (ocaml
    (>= 4.08))
   (curl (>= 0.10.0))
-  (http
+  (cohttp
    (= :version))
-  stringext))
+  (http
+   (= :version))))
 
 (package
  (name cohttp-curl-lwt)

@@ -6,6 +6,13 @@ module Sink : sig
   type 'a t
 
   val string : string t
+  (** Buffer up to 64 MiB of response data. *)
+
+  val string_with_limit : max_bytes:int -> string t
+  (** Limit the buffered body to [max_bytes]. Larger bodies fail with a curl
+      write error. The response headers remain available.
+      @raise Invalid_argument for limits outside [0..Sys.max_string_length]. *)
+
   val discard : unit t
 end
 
@@ -60,13 +67,17 @@ module Request : sig
       handled. *)
 
   val create :
-    ?timeout:Core.Time_float.Span.t (** timeout for the request *) ->
+    ?timeout:Core.Time_float.Span.t
+      (** Positive durations round up to milliseconds. Zero disables the
+          timeout. *) ->
     ?headers:Http.Header.t (** http headers *) ->
     Http.Method.t (** http method *) ->
     uri:string (** uri *) ->
     input:Source.t (** request body *) ->
     output:'a Sink.t (** response body *) ->
     'a t
+  (** Requests and redirects are restricted to HTTP and HTTPS.
+      @raise Invalid_argument for invalid method or header characters. *)
 
   module Expert : sig
     val curl : _ t -> Curl.t

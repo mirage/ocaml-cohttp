@@ -1018,6 +1018,11 @@ module Parser = struct
     let rec loop i = i = String.length s || (is_tchar s.[i] && loop (i + 1)) in
     s <> "" && loop 0
 
+  let is_field_value s =
+    let ok c = c = '\t' || not (is_ctl c) in
+    let rec loop i = i = String.length s || (ok s.[i] && loop (i + 1)) in
+    loop 0
+
   let meth source =
     match Method.of_string (token source) with
     | `Other s when not (is_token s) -> raise_notrace (Msg "Invalid method")

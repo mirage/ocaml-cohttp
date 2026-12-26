@@ -1,0 +1,10 @@
+(test
+ (name test_context)
+ (package cohttp-curl-lwt)
+ (libraries
+  cohttp_curl_lwt
+  cohttp_lwt_unix_test
+  cohttp-lwt-unix
+  lwt.unix
+  curl
+  uri))

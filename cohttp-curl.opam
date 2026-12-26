@@ -21,8 +21,8 @@ depends: [
   "dune" {>= "3.23"}
   "ocaml" {>= "4.08"}
   "curl" {>= "0.10.0"}
+  "cohttp" {= version}
   "http" {= version}
-  "stringext"
   "odoc" {with-doc}
 ]
 dev-repo: "git+https://github.com/mirage/ocaml-cohttp.git"

@@ -11,6 +11,14 @@ module Private : sig
     type 'a t
 
     val string : string t
+    (** Buffer up to 64 MiB of response data. *)
+
+    val string_with_limit : max_bytes:int -> string t
+    (** Limit the buffered body to [max_bytes]. Larger bodies fail with a curl
+        write error. The response headers remain available.
+        @raise Invalid_argument for limits outside [0..Sys.max_string_length].
+    *)
+
     val discard : unit t
   end
 
