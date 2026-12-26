@@ -314,11 +314,11 @@ let test_no_cache_failure uri =
   (* Let the other callbacks of the failed call run. *)
   Lwt.pause ()
 
-(* [reset_server ()] is a socket bound to a port chosen by the system, and the
- * URI of that port. Connections to it are refused until [serve_resets]. *)
-let reset_server () =
+(* [reset_server ()] is a socket bound to [port], by default one chosen by the
+ * system, and the URI of that port. [serve_resets] accepts connections. *)
+let reset_server ?(port = 0) () =
   let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, port))
   >|= fun () ->
   let { Unix.ni_service; _ } =
     Unix.getnameinfo (Lwt_unix.getsockname socket) [ Unix.NI_NUMERICSERV ]
@@ -368,7 +368,11 @@ let test_no_cache_reset () =
 let test_cache_connection_failure () =
   let handler = Cache.call (Cache.create ()) in
   reset_server () >>= fun (socket, uri) ->
+  (* macOS ignores a connection to a bound port that does not listen, instead
+   * of refusing it. *)
+  Lwt_unix.close socket >>= fun () ->
   expect_failure (fun () -> handler `GET uri) >>= fun () ->
+  reset_server ?port:(Uri.port uri) () >>= fun (socket, _) ->
   serve_resets socket (fun () -> expect_failure (fun () -> handler `GET uri))
 
 (* With a cache, a call whose request body cannot be read fails, then the
