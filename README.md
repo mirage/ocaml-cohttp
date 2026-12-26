@@ -72,6 +72,15 @@ root.
 nix develop -c dune build @runtest @check
 ```
 
+On OCaml 5.5 or later, if [Hegel](https://hegel.dev) is installed (`opam install
+hegel`), `dune runtest` also runs property tests. They send generated HTTP
+messages to the parser and to the Lwt, Async and Eio clients and servers. To run
+only those, with more than the default 100 cases for each property:
+
+```sh
+HEGEL_TEST_CASES=2000 dune build @hegel --force
+```
+
 ## Client Tutorial
 
 Cohttp provides clients for Async, Lwt, and Js_of_ocaml (Lwt based). In this tutorial,

@@ -5,3 +5,4 @@ _build/
 _opam/
 node_modules
 dune.lock/
+.hegel/
