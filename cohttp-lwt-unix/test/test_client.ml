@@ -362,6 +362,30 @@ let test_no_cache_reset () =
   reset_server () >>= fun (socket, uri) ->
   serve_resets socket (fun () -> expect_failure (fun () -> handler `GET uri))
 
+(* The connection is closed when a call is cancelled, here by a timeout, while
+ * it waits for the response. It used to stay open (#1155). *)
+let test_no_cache_cancel () =
+  let handler = No_cache.call (No_cache.create ()) in
+  reset_server () >>= fun (socket, uri) ->
+  Lwt_unix.listen socket 8;
+  let closed =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    let rec to_close () =
+      Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= function
+      | 0 -> Lwt_unix.close fd
+      | _ -> to_close ()
+    in
+    to_close ()
+  in
+  Lwt.finalize
+    (fun () ->
+      Lwt.try_bind
+        (fun () -> Lwt_unix.with_timeout 0.1 (fun () -> handler `GET uri))
+        (fun _ -> assert_failure "the call succeeded")
+        (function Lwt_unix.Timeout -> Lwt.return_unit | e -> Lwt.reraise e)
+      >>= fun () -> Lwt_unix.with_timeout 1. (fun () -> closed))
+    (fun () -> Lwt_unix.close socket)
+
 (* With a cache, a call fails when no server listens. The cache then forgets
  * the failed connection: the next call reaches the server, and fails when it
  * resets the connection. Both calls used to never resolve. *)
@@ -491,6 +515,7 @@ let tests uri =
     ("body failure", test_body_failure);
     ("failure without cache", fun () -> test_no_cache_failure uri);
     ("reset without cache", test_no_cache_reset);
+    ("cancel without cache", test_no_cache_cancel);
     ("connection failure with cache", test_cache_connection_failure);
     ("failure then reset with cache", test_cache_failure_then_reset);
     ( "body failure with unknown persistence",

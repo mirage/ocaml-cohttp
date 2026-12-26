@@ -185,6 +185,11 @@
   was missing: a client could not find its end, and an empty chunk in a stream
   ended the body. (#1165 @balat)
 
+- cohttp-lwt: cancelling a call of `Client`, for instance with
+  `Lwt_unix.with_timeout`, closes its connection. Since 6.0, the connection
+  stayed open if the server never answered. This does not yet apply to calls
+  that use a `Connection_cache`. (#1155 @balat @avsm)
+
 - cohttp-lwt: the client closes the connection when a response body is
   truncated or malformed, and fails the other calls on that connection. The
   connection used to stay open and those calls never resolved. (#1212 @avsm)

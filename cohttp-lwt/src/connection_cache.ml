@@ -15,8 +15,11 @@ module Make_no_cache (Connection : S.Connection) = struct
     (* TODO: Support chunked encoding without ~persistent:true ? *)
     >>= Connection.connect ~ctx ~persistent:true
     >>= fun connection ->
+    (* [Connection.call] cannot be cancelled, but [res] can, for instance by a
+       timeout. Its connection is then closed below. *)
     let res =
-      Connection.call connection ?headers ?body ?absolute_form meth uri
+      Lwt.protected
+        (Connection.call connection ?headers ?body ?absolute_form meth uri)
     in
     (* this can be simplified when https://github.com/mirage/ocaml-conduit/pull/319 is released. *)
     Lwt.dont_wait
