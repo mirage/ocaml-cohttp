@@ -194,6 +194,9 @@
   CONNECT. It now depends on cohttp for its header parser, so header lines that
   together exceed 16 KiB are an error. (@avsm)
 
+- cohttp-curl sends the request headers in the order given. It used to reverse
+  them. (#1217 @avsm, review by @rgrinberg)
+
 - cohttp-curl-async stops watching sockets when curl releases them and
   rounds positive timeouts up to the next millisecond. A sub-millisecond
   timeout used to disable the timeout. (@avsm)

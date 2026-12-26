@@ -128,24 +128,10 @@ module Request = struct
     Curl.setopt h (CURLOPT_REDIR_PROTOCOLS protocols);
     Curl.setopt h (CURLOPT_URL uri);
     Curl.setopt h (CURLOPT_CUSTOMREQUEST meth);
-    let () =
-      match headers with
-      | None -> ()
-      | Some headers ->
-          let buf = Buffer.create 128 in
-          let headers =
-            Http.Header.fold
-              (fun key value acc ->
-                Buffer.clear buf;
-                Buffer.add_string buf key;
-                Buffer.add_string buf ": ";
-                Buffer.add_string buf value;
-                Buffer.contents buf :: acc)
-              headers []
-            |> List.rev
-          in
-          Curl.setopt h (CURLOPT_HTTPHEADER headers)
-    in
+    Option.iter
+      (fun headers ->
+        Curl.setopt h (CURLOPT_HTTPHEADER (Http.Header.to_frames headers)))
+      headers;
     Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers h on_response));
     Curl.setopt h (CURLOPT_READFUNCTION (Source.to_curl_callback input));
     Curl.setopt h
