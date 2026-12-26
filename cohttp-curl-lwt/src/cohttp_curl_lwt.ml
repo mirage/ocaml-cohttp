@@ -122,9 +122,6 @@ module Context = struct
     Hashtbl.add t.wakeners curl wk
 end
 
-module Method = Http.Method
-module Header = Http.Header
-
 module Response = struct
   type 'a t = {
     curl : Curl.t;
