@@ -289,6 +289,51 @@ let test_cache_close_before_response () =
       Lwt.cancel server;
       Lwt_unix.close socket)
 
+(* When the connection of a tunnel is closed, the retry opens another tunnel.
+ * It used to call the closed connection again (#1160). *)
+let test_tunnel_retry () =
+  let tunnels = ref 0 in
+  let module Fake = struct
+    module Net = Connection.Net
+
+    exception Retry = Connection.Retry
+
+    type t = { finalise : t -> unit Lwt.t; tunnel : int }
+
+    let no_finalise _ = Lwt.return_unit
+
+    let create ?(finalise = no_finalise) ?persistent:_ ?ctx:_ _ =
+      { finalise; tunnel = 0 }
+
+    let create_tunnel ?(finalise = no_finalise) ?ctx:_ _ _ =
+      incr tunnels;
+      { finalise; tunnel = !tunnels }
+
+    let connect ?finalise ?persistent ?ctx endp =
+      Lwt.return (create ?finalise ?persistent ?ctx endp)
+
+    let shutdown _ = ()
+    let close _ = ()
+    let is_closed _ = false
+    let length _ = 0
+    let notify _ = fst (Lwt.wait ())
+
+    (* The server has closed the first tunnel. *)
+    let call t ?headers:_ ?body:_ ?absolute_form:_ _ _ =
+      if t.tunnel = 1 then t.finalise t >>= fun () -> Lwt.fail Retry
+      else Lwt.return (Response.make (), `Empty)
+  end in
+  let module Sleep = struct
+    let sleep_ns _ = fst (Lwt.wait ())
+  end in
+  let module Cache = Cohttp_lwt.Connection_cache.Make_proxy (Fake) (Sleep) in
+  let all_proxy = Uri.of_string "http://127.0.0.1:3128" in
+  Cache.call
+    (Cache.create ~all_proxy ())
+    `GET
+    (Uri.of_string "https://127.0.0.1/")
+  >|= fun _ -> assert_equal ~printer:string_of_int 2 !tunnels
+
 (* In case you want to stick with the convenience Client.{call, get, put, ...}
  * functions, you may set another default connection cache: *)
 
@@ -501,6 +546,7 @@ let tests uri =
     ("non-persistent connection", fun () -> test_non_persistent uri);
     ("unknown persistence connection", fun () -> test_unknown uri);
     ("cache", fun () -> test_cache uri);
+    ("retry with another tunnel", test_tunnel_retry);
     ("high-level cached interface", fun () -> test_client_cached uri);
     ("close before response with cache", test_cache_close_before_response);
   ]
