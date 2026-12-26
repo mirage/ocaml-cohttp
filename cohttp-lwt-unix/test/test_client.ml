@@ -362,29 +362,101 @@ let test_no_cache_reset () =
   reset_server () >>= fun (socket, uri) ->
   serve_resets socket (fun () -> expect_failure (fun () -> handler `GET uri))
 
-(* The connection is closed when a call is cancelled, here by a timeout, while
- * it waits for the response. It used to stay open (#1155). *)
-let test_no_cache_cancel () =
-  let handler = No_cache.call (No_cache.create ()) in
+(* [serve_script handlers f] runs [f] with the URI of a server that serves its
+ * first connection with the first handler, and so on. *)
+let serve_script handlers f =
   reset_server () >>= fun (socket, uri) ->
   Lwt_unix.listen socket 8;
-  let closed =
+  let serve handler =
     Lwt_unix.accept socket >>= fun (fd, _) ->
-    let rec to_close () =
-      Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= function
-      | 0 -> Lwt_unix.close fd
-      | _ -> to_close ()
-    in
-    to_close ()
+    let read () =
+      let buf = Bytes.create 4096 in
+      Lwt_unix.read fd buf 0 4096 >|= Bytes.sub_string buf 0
+    and write s = Lwt_unix.write_string fd s 0 (String.length s) >|= ignore in
+    Lwt.finalize (fun () -> handler read write) (fun () -> Lwt_unix.close fd)
   in
   Lwt.finalize
     (fun () ->
-      Lwt.try_bind
-        (fun () -> Lwt_unix.with_timeout 0.1 (fun () -> handler `GET uri))
-        (fun _ -> assert_failure "the call succeeded")
-        (function Lwt_unix.Timeout -> Lwt.return_unit | e -> Lwt.reraise e)
-      >>= fun () -> Lwt_unix.with_timeout 1. (fun () -> closed))
+      Lwt_unix.with_timeout 2. (fun () ->
+          Lwt.both (f uri) (Lwt_list.iter_p serve handlers) >|= fst))
     (fun () -> Lwt_unix.close socket)
+
+let answer read write =
+  read () >>= fun _ -> write "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+let rec read_to_close read =
+  read () >>= function "" -> Lwt.return_unit | _ -> read_to_close read
+
+let check_body expected (_, body) =
+  Body.to_string body >|= assert_equal ~printer:Fun.id expected
+
+(* A call that waits for its response is cancelled, here by a timeout. *)
+let cancelled call =
+  Lwt.try_bind
+    (fun () -> Lwt_unix.with_timeout 0.1 call)
+    (fun _ -> assert_failure "the call succeeded")
+    (function Lwt_unix.Timeout -> Lwt.return_unit | e -> Lwt.reraise e)
+
+(* A cancelled call closes its connection, and the next call opens another. The
+ * connection used to stay open, and a cache to use it again (#1155). *)
+let test_cancel handler () =
+  serve_script
+    [ (fun read _ -> read_to_close read); answer ]
+    (fun uri ->
+      cancelled (fun () -> handler `GET uri) >>= fun () ->
+      handler `GET uri >>= check_body "ok")
+
+(* A call that waits behind another one is cancelled. The first one gets all of
+ * its response, and the next call does not wait for it. *)
+let test_cache_cancel_behind () =
+  let handler = Cache.call (Cache.create ~parallel:1 ()) in
+  let resume, resume_r = Lwt.wait () in
+  serve_script
+    [
+      (fun read write ->
+        read () >>= fun _ ->
+        write "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc" >>= fun () ->
+        resume >>= fun () ->
+        write "def" >>= fun () -> read_to_close read);
+      answer;
+    ]
+    (fun uri ->
+      handler `GET uri >>= fun first ->
+      cancelled (fun () -> handler `GET uri) >>= fun () ->
+      handler `GET uri >>= check_body "ok" >>= fun () ->
+      Lwt.wakeup_later resume_r ();
+      check_body "abcdef" first)
+
+(* A call is cancelled before it is sent, while the request before it is
+ * written. That request does not fail, and the connection is used again. *)
+let test_cache_cancel_unsent () =
+  let handler = Cache.call (Cache.create ~parallel:1 ()) in
+  let stream, push = Lwt_stream.create () in
+  let started, started_r = Lwt.wait () in
+  let rec read_body read received =
+    if Filename.check_suffix received "abc\r\n0\r\n\r\n" then
+      Lwt.return received
+    else
+      read () >>= function
+      | "" -> Lwt.fail End_of_file
+      | s -> read_body read (received ^ s)
+  in
+  serve_script
+    [
+      (fun read write ->
+        read () >>= fun s ->
+        Lwt.wakeup_later started_r ();
+        answer (fun () -> read_body read s) write >>= fun () ->
+        answer read write);
+    ]
+    (fun uri ->
+      let first = handler ~body:(`Stream stream) `POST uri in
+      started >>= fun () ->
+      cancelled (fun () -> handler `GET uri) >>= fun () ->
+      push (Some "abc");
+      push None;
+      first >>= check_body "ok" >>= fun () ->
+      handler `GET uri >>= check_body "ok")
 
 (* With a cache, a call fails when no server listens. The cache then forgets
  * the failed connection: the next call reaches the server, and fails when it
@@ -515,7 +587,10 @@ let tests uri =
     ("body failure", test_body_failure);
     ("failure without cache", fun () -> test_no_cache_failure uri);
     ("reset without cache", test_no_cache_reset);
-    ("cancel without cache", test_no_cache_cancel);
+    ("cancel without cache", test_cancel (No_cache.call (No_cache.create ())));
+    ("cancel with cache", test_cancel (Cache.call (Cache.create ())));
+    ("cancel behind another call", test_cache_cancel_behind);
+    ("cancel an unsent call", test_cache_cancel_unsent);
     ("connection failure with cache", test_cache_connection_failure);
     ("failure then reset with cache", test_cache_failure_then_reset);
     ( "body failure with unknown persistence",

@@ -176,7 +176,9 @@ module type Connection = sig
   (** Request notification on change of [length] and on closing. *)
 
   val call : t -> call
-  (** Queue a request. Please see {!type:requester}. *)
+  (** Queue a request. Please see {!type:requester}. Cancelling a request that
+      was already sent closes the connection, once the requests before it are
+      fulfilled. The requests after it fail as with {!close}. *)
 end
 
 (** A [Connection_cache] handles http requests. It not necessarily caches
