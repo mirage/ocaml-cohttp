@@ -181,6 +181,10 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Full (ic, _) | Closing (ic, _) | Half ic -> (
         Response.read ic >>= fun res ->
         match res with
+        | `Ok _ when Queue.is_empty connection.in_flight ->
+            (* A response without a request, such as a 408 on an idle
+               connection. RFC 9112, section 9.2: close the connection. *)
+            shut connection Closed Retry
         | `Ok res when Cohttp.Response.Private.is_interim res ->
             (* An interim response precedes the final response to the same
                request (RFC 9110, section 15.2). *)

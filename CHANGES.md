@@ -229,6 +229,11 @@
   truncated or malformed, and fails the other calls on that connection. The
   connection used to stay open and those calls never resolved. (#1212 @avsm)
 
+- cohttp-lwt: the client closes a connection when the server sends a response
+  without a request, such as a 408 before the first one. The calls that wait to
+  be sent fail with `Connection.Retry`, so that `Connection_cache` sends them on
+  another connection. They used to fail with `Queue.Empty`. (@avsm)
+
 - cohttp-curl-lwt tracks requests by curl handle. Cancelling a request
   settles both promises without disturbing other requests. A multi error
   fails the pending transfers once and removes their registrations.
