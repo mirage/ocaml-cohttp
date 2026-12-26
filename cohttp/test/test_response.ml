@@ -203,6 +203,34 @@ let read_malformed_header () =
   | `Ok _ -> Alcotest.fail "a header line without a colon was accepted"
   | `Eof -> Alcotest.fail "unexpected end of input"
 
+let response_framing () =
+  let check expected fields =
+    let actual =
+      match
+        Response_io.read
+          (String_io.open_in ("HTTP/1.1 200 OK\r\n" ^ fields ^ "\r\n\r\n"))
+      with
+      | `Ok r ->
+          let length = Header.get_multi (Response.headers r) "content-length" in
+          Ok (Transfer.string_of_encoding (Response.encoding r), length)
+      | `Invalid msg -> Error msg
+      | `Eof -> Error "eof"
+    in
+    Alcotest.(check (result (pair string (list string)) string))
+      fields expected actual
+  in
+  let four = Ok ("fixed[4]", [ "4" ]) in
+  let invalid = Error "Invalid Content-Length" in
+  check four "Content-Length: 4";
+  check four "Content-Length: 4\r\nContent-Length: 4";
+  check four "Content-Length: 4, 4";
+  check four "Transfer-Encoding: identity\r\nContent-Length: 4";
+  check invalid "Content-Length: 4\r\nContent-Length: 2";
+  check invalid "Content-Length: 4, 2";
+  check invalid "Content-Length: +4";
+  check invalid "Content-Length:";
+  check (Ok ("chunked", [])) "Content-Length: 4\r\nTransfer-Encoding: chunked"
+
 let truncated_header () =
   let head = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nX: a\r\n" in
   let check name raw =
@@ -273,6 +301,7 @@ let () =
           ("status codes", `Quick, read_status_codes);
           ("folded response headers", `Quick, folded_response_headers);
           ("malformed header", `Quick, read_malformed_header);
+          ("body framing", `Quick, response_framing);
           ("truncated header", `Quick, truncated_header);
         ] );
     ]
