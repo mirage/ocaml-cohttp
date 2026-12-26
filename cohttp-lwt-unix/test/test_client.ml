@@ -427,6 +427,34 @@ let test_cache_cancel_behind () =
       Lwt.wakeup_later resume_r ();
       check_body "abcdef" first)
 
+(* A call is cancelled while it waits for a connection of a full cache. It used
+ * to be sent once a connection was free. *)
+let test_cache_cancel_full () =
+  let handler = Cache.call (Cache.create ~parallel:1 ~depth:1 ()) in
+  let started, started_r = Lwt.wait () and resume, resume_r = Lwt.wait () in
+  let target = ref "" in
+  serve_script
+    [
+      (fun read write ->
+        read () >>= fun _ ->
+        Lwt.wakeup_later started_r ();
+        answer (fun () -> resume) write >>= fun () ->
+        answer
+          (fun () ->
+            read () >|= fun s ->
+            target := List.nth (String.split_on_char ' ' s) 1)
+          write);
+    ]
+    (fun uri ->
+      let get path = handler `GET (Uri.with_path uri path) in
+      let first = get "/first" in
+      started >>= fun () ->
+      cancelled (fun () -> get "/cancelled") >>= fun () ->
+      Lwt.wakeup_later resume_r ();
+      first >>= check_body "ok" >>= fun () ->
+      get "/next" >>= check_body "ok" >|= fun () ->
+      assert_equal ~printer:Fun.id "/next" !target)
+
 (* A call is cancelled before it is sent, while the request before it is
  * written. That request does not fail, and the connection is used again. *)
 let test_cache_cancel_unsent () =
@@ -590,6 +618,7 @@ let tests uri =
     ("cancel without cache", test_cancel (No_cache.call (No_cache.create ())));
     ("cancel with cache", test_cancel (Cache.call (Cache.create ())));
     ("cancel behind another call", test_cache_cancel_behind);
+    ("cancel with a full cache", test_cache_cancel_full);
     ("cancel an unsent call", test_cache_cancel_unsent);
     ("connection failure with cache", test_cache_connection_failure);
     ("failure then reset with cache", test_cache_failure_then_reset);

@@ -225,6 +225,9 @@
   that wait behind the cancelled one on the same connection are retried, or fail
   if their method is not idempotent. (#1155, #1219 @balat @avsm)
 
+- cohttp-lwt: a call that is cancelled while it waits for a free connection of
+  its `Connection_cache` is no longer sent later. (@avsm)
+
 - cohttp-lwt: the client closes the connection when a response body is
   truncated or malformed, and fails the other calls on that connection. The
   connection used to stay open and those calls never resolved. (#1212 @avsm)

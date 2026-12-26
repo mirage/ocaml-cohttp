@@ -1,5 +1,13 @@
 exception Retry = Connection.Retry
 
+(* [wait_any promises] resolves once any of [promises] does, or fails. It only
+   fails if it is cancelled itself. *)
+let wait_any promises =
+  let res, res_r = Lwt.task () in
+  let wake () = if Lwt.is_sleeping res then Lwt.wakeup_later res_r () in
+  List.iter (fun p -> Lwt.on_termination p wake) promises;
+  res
+
 module Make_no_cache (Connection : S.Connection) = struct
   module Net = Connection.Net
   module IO = Net.IO
@@ -121,10 +129,8 @@ module Make (Connection : S.Connection) (Sleep : S.Sleep) = struct
         | shallowest, _ when Connection.length shallowest < self.depth ->
             Lwt.return shallowest
         | _ ->
-            Lwt.try_bind
-              (fun () -> Lwt.choose (List.map Connection.notify conns))
-              (fun _ -> get_connection self endp)
-              (fun _ -> get_connection self endp))
+            wait_any (List.map Connection.notify conns) >>= fun () ->
+            get_connection self endp)
 
   let prepare self ?headers ?absolute_form meth uri =
     match self.proxy with
@@ -300,17 +306,10 @@ end = struct
         | shallowest, _ when Connection.length shallowest.remote < self.depth ->
             Lwt.return shallowest
         | _ ->
-            Lwt.try_bind
-              (fun () ->
-                Lwt.choose
-                  (List.map
-                     (fun { remote; _ } -> Connection.notify remote)
-                     tunnels))
-              (fun _ ->
-                get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri)
-              (fun _ ->
-                get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri)
-        )
+            wait_any
+              (List.map (fun { remote; _ } -> Connection.notify remote) tunnels)
+            >>= fun () ->
+            get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri)
 
   let call self ?headers ?body ?absolute_form meth uri =
     (match self.proxy_endp with
