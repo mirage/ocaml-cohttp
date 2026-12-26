@@ -184,32 +184,51 @@ module Header = struct
   let of_list h = List.rev h
   let to_list h = List.rev h
 
+  (* A CR or LF in a name or value would end its line and start another field.
+     Replace them with a space, as RFC 9110, section 5.5, does. A string without
+     any is returned as it is, with no allocation. *)
+  let rec one_line s i =
+    if i = String.length s then s
+    else
+      match s.[i] with
+      | '\r' | '\n' | '\000' ->
+          String.map (function '\r' | '\n' | '\000' -> ' ' | c -> c) s
+      | _ -> one_line s (i + 1)
+
+  let one_line s = one_line s 0
+
   let to_lines (h : t) =
     let b = Buffer.create 128 in
     let header_line k v =
       Buffer.clear b;
-      Buffer.add_string b k;
+      Buffer.add_string b (one_line k);
       Buffer.add_string b ": ";
-      Buffer.add_string b v;
+      Buffer.add_string b (one_line v);
       Buffer.add_string b "\r\n";
       Buffer.contents b
     in
     List.fold_left (fun acc (k, v) -> header_line k v :: acc) [] h
 
   let to_frames h =
-    let to_frame k v = String.concat ": " [ k; v ] in
+    let to_frame k v = String.concat ": " [ one_line k; one_line v ] in
     List.fold_left (fun acc (k, v) -> to_frame k v :: acc) [] h
 
-  let to_string h =
-    let b = Buffer.create 128 in
-    to_list h
-    |> List.iter (fun (k, v) ->
-        Buffer.add_string b k;
-        Buffer.add_string b ": ";
-        Buffer.add_string b v;
-        Buffer.add_string b "\r\n");
-    Buffer.add_string b "\r\n";
-    Buffer.contents b
+  let to_string (h : t) =
+    let add_size n (k, v) = n + String.length k + String.length v + 4 in
+    let size = List.fold_left add_size 2 h in
+    let b = Bytes.create size in
+    (* [h] is in reverse order, so fill [b] from its end. *)
+    let put s stop =
+      let start = stop - String.length s in
+      Bytes.blit_string s 0 b start (String.length s);
+      start
+    in
+    let put_field stop (k, v) =
+      put "\r\n" stop |> put (one_line v) |> put ": " |> put (one_line k)
+    in
+    let start = List.fold_left put_field (put "\r\n" size) h in
+    assert (start = 0);
+    Bytes.unsafe_to_string b
 
   let headers_with_list_values =
     [|

@@ -380,6 +380,20 @@ let useless_null_content_length_header () =
     "null content-length header are not sent for bodyless methods" expected
     (Buffer.to_string output)
 
+let request_on_one_line () =
+  let output = Buffer.create 1024 in
+  Request.write_header
+    {
+      Cohttp.Request.headers = Header.init ();
+      meth = `Other "A\r\nB";
+      resource = "/ HTTP/1.1\r\nX: y\n\000";
+      version = `HTTP_1_1;
+    }
+    output;
+  Alcotest.(check string)
+    "one line" "A  B / HTTP/1.1  X: y   HTTP/1.1\r\n\r\n"
+    (Buffer.to_string output)
+
 (* An input buffer of [capacity] bytes over [src]. Like a full Bytebuffer, a
    refill returns [`Ok] without adding anything when the buffer is full. *)
 module Bounded_io = struct
@@ -530,6 +544,7 @@ let () =
           ( "useless null content-length",
             `Quick,
             useless_null_content_length_header );
+          ("line breaks in the request line", `Quick, request_on_one_line);
         ] );
       ( "Parse URI",
         [

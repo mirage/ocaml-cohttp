@@ -201,14 +201,16 @@ module Make (IO : S.IO) = struct
 
   let write_header req oc =
     let fst_line =
-      Printf.sprintf "%s %s %s\r\n"
+      Printf.sprintf "%s %s %s"
         (Http.Method.to_string req.meth)
         (if req.meth = `CONNECT then Option.get (Header.get req.headers "host")
          else if req.resource = "" then "/"
          else req.resource)
         (Http.Version.to_string req.version)
+      (* As in [Header.to_string], keep the method and the target on one line. *)
+      |> String.map (function '\r' | '\n' | '\000' -> ' ' | c -> c)
     in
-    IO.write oc fst_line >>= fun _ -> Header_IO.write req.headers oc
+    IO.write oc (fst_line ^ "\r\n") >>= fun _ -> Header_IO.write req.headers oc
 
   let make_body_writer ~flush req oc =
     Transfer_IO.make_writer ~flush (Header.get_transfer_encoding req.headers) oc
