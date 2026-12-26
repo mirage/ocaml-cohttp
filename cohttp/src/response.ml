@@ -101,14 +101,38 @@ module Make (IO : S.IO) = struct
               (`Invalid ("Malformed response first line: " ^ response_line)))
     | None -> return `Eof
 
+  (* RFC 9112, section 6.3: chunked overrides [Content-Length]. The latter may
+     be repeated, but only with the same value. *)
+  let check_framing headers =
+    match
+      ( Header.get_transfer_encoding headers,
+        Header.get_multi_concat headers "content-length" )
+    with
+    | Transfer.Chunked, _ -> Some (Header.remove headers "content-length")
+    | _, None -> Some headers
+    | _, Some value -> (
+        let lengths = List.map String.trim (String.split_on_char ',' value) in
+        match List.sort_uniq String.compare lengths with
+        | [ length ] ->
+            let headers =
+              if length = value then headers
+              else Header.replace headers "content-length" length
+            in
+            if Header.get_content_range headers = None then None
+            else Some headers
+        | _ -> None)
+
   let read ic =
     parse_response_fst_line ic >>= function
     | `Eof -> return `Eof
     | `Invalid _reason as r -> return r
     | `Ok (version, status) -> (
         Header_IO.read ic >>= function
-        | `Ok headers -> return (`Ok { headers; version; status })
-        | `Invalid _ as r -> return r)
+        | `Invalid _ as r -> return r
+        | `Ok headers -> (
+            match check_framing headers with
+            | Some headers -> return (`Ok { headers; version; status })
+            | None -> return (`Invalid "Invalid Content-Length")))
 
   let make_body_reader t ic = Transfer_IO.make_reader (encoding t) ic
   let read_body_chunk = Transfer_IO.read
