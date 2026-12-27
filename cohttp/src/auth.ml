@@ -38,4 +38,4 @@ let credential_of_string (buf : string) : credential =
   with _ -> `Other buf
 
 let string_of_challenge (ty : challenge) =
-  match ty with `Basic realm -> sprintf "Basic realm=\"%s\"" realm
+  match ty with `Basic realm -> "Basic realm=" ^ Quoted_string.quote realm

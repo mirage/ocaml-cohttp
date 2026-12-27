@@ -36,6 +36,15 @@ let valid_auth () =
     (Alcotest.option t_credentials)
     "valid_auth 2" (H.get_authorization h) (Some auth)
 
+let challenge_realm () =
+  let challenge realm =
+    H.get
+      (H.add_authorization_req (H.init ()) (`Basic realm))
+      "www-authenticate"
+  in
+  aeso "plain" (Some {|Basic realm="my realm"|}) (challenge "my realm");
+  aeso "escaped" (Some {|Basic realm="a\"b\\c"|}) (challenge {|a"b\c|})
+
 let valid_set_cookie () =
   let c =
     Cohttp.Cookie.Set_cookie_hdr.make ~expiration:`Session ~path:"/foo/bar"
@@ -526,7 +535,11 @@ let () =
         ] );
       ("Media Type", [ ("Media Type", `Quick, get_media_type) ]);
       ("Trim", [ ("Trim Whitespace", `Quick, trim_ws) ]);
-      ("Auth", [ ("Valid Auth", `Quick, valid_auth) ]);
+      ( "Auth",
+        [
+          ("Valid Auth", `Quick, valid_auth);
+          ("Challenge realm", `Quick, challenge_realm);
+        ] );
       ( "Cookie",
         [
           ("Valid Set-Cookie", `Quick, valid_set_cookie);

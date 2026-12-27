@@ -287,6 +287,9 @@
 - http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
   line. (#1169 @avsm)
 
+- cohttp: `Auth.string_of_challenge` escapes quotes and backslashes in the
+  realm. (@avsm)
+
 - cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
   `;` only (RFC 6265). A comma in a cookie value used to start a new
   attribute, so `id=a,secure` could set the `Secure` flag. (#1170 @avsm)
