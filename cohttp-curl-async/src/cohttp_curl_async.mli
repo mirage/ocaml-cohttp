@@ -76,7 +76,8 @@ module Request : sig
     input:Source.t (** request body *) ->
     output:'a Sink.t (** response body *) ->
     'a t
-  (** Requests and redirects are restricted to HTTP and HTTPS.
+  (** Requests and redirects are restricted to HTTP and HTTPS. A HEAD request is
+      sent without its [input].
       @raise Invalid_argument for invalid method or header characters. *)
 
   module Expert : sig

@@ -22,6 +22,12 @@ let server req body =
         let* () = Lwt_io.write oc "HTTP/1.1 200 OK\r\nX-Cut: a" in
         Lwt_io.close oc)
       req body
+  else if Http.Request.resource req = "/echo" then
+    let reply =
+      let* body = Body.to_string body in
+      Server.respond_string ~status:`OK ~body ()
+    in
+    Cohttp_lwt_unix_test.const reply req Body.empty
   else
     let reply =
       let body = Body.of_string "hello curl" in
@@ -63,6 +69,23 @@ let without_error = function
   | Ok s -> s
   | Error e -> failwith (Cohttp_curl_lwt.Error.message e)
 
+(* curl waits for 100 Continue before it sends a large body. *)
+let request_body uri () =
+  let module C = Cohttp_curl_lwt in
+  let ctx = C.Context.create () in
+  let uri = Uri.to_string (Uri.with_path uri "/echo") in
+  Lwt_list.iter_s
+    (fun sent ->
+      let req =
+        C.Request.create `POST ~uri ~input:(C.Source.string sent)
+          ~output:C.Sink.string
+      in
+      let resp = C.submit ctx req in
+      let+ received = C.Response.body resp >|= without_error in
+      Curl.cleanup (C.Response.Expert.curl resp);
+      assert (received = sent))
+    [ "hello"; String.make 3_000_000 'a' ]
+
 let test =
   Cohttp_lwt_unix_test.test_server_s ~port:25_190 server (fun uri ->
       [
@@ -96,6 +119,7 @@ let test =
         ( "truncated body after headers",
           body_error (Uri.with_path uri "/short") Cohttp_curl_lwt.Sink.string );
         ("headers cut short", cut_headers uri);
+        ("request body", request_body uri);
       ])
 
 let _ = test |> Cohttp_lwt_unix_test.run_async_tests |> Lwt_main.run

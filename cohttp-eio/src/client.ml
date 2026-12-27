@@ -56,13 +56,15 @@ let call_on_socket ~sw ?headers ?body ?(chunked = false) meth uri socket =
       request output
   in
   let input = Io.input socket in
-  let rec read_final_response () =
+  let rec read_final_response interim =
     match Io.Response.read input with
     | `Ok res when Cohttp.Response.Private.is_interim res ->
-        read_final_response ()
+        if interim < Cohttp.Response.Private.max_interim then
+          read_final_response (interim + 1)
+        else `Invalid "Too many interim responses"
     | result -> result
   in
-  match read_final_response () with
+  match read_final_response 0 with
   | exception Eio.Buf_read.Buffer_limit_exceeded ->
       failwith "Response header too large"
   | `Eof -> failwith "connection closed by peer"

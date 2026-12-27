@@ -1,27 +1,31 @@
 open Cohttp_curl.Private
 
-(* Reads one request head, then sends a reply, for each of [replies]. *)
-let serve listener on_line replies =
+(* Reads one request, then sends a reply, for each of [replies]. *)
+let serve listener on_line on_body replies =
   let fd, _ = Unix.accept listener in
   let input = Unix.in_channel_of_descr fd in
   let output = Unix.out_channel_of_descr fd in
   List.iter
     (fun reply ->
-      let rec read_head () =
+      let rec read_head length =
         match input_line input with
-        | "\r" -> ()
+        | "\r" -> length
         | line ->
             on_line line;
-            read_head ()
+            read_head
+              (try Scanf.sscanf line "Content-Length: %d" Fun.id
+               with Scanf.Scan_failure _ | End_of_file -> length)
       in
-      read_head ();
+      let length = read_head 0 in
+      on_body (really_input_string input length);
       output_string output reply;
       flush output)
     replies;
   close_in input
 
 (* The outcome of the transfer, the body and the responses delivered. *)
-let get ?(tunnel = false) ?headers ?(on_line = ignore) replies =
+let get ?(tunnel = false) ?headers ?(on_line = ignore) ?(on_body = ignore)
+    ?(meth = `GET) ?(input = Source.empty) replies =
   let listener = Unix.socket PF_INET SOCK_STREAM 0 in
   Unix.bind listener (ADDR_INET (Unix.inet_addr_loopback, 0));
   Unix.listen listener 1;
@@ -33,15 +37,15 @@ let get ?(tunnel = false) ?headers ?(on_line = ignore) replies =
   let server = Printf.sprintf "http://127.0.0.1:%d/" port in
   let responses = ref [] in
   let request =
-    Request.create ~timeout_ms:3000 ?headers `GET
+    Request.create ~timeout_ms:3000 ?headers meth
       ~uri:(if tunnel then "http://example.invalid/" else server)
-      ~input:Source.empty ~output:Sink.string
+      ~input ~output:Sink.string
       ~on_response:(fun r -> responses := r :: !responses)
   in
   let h = Request.curl request in
   Curl.set_proxy h (if tunnel then server else "");
   Curl.set_httpproxytunnel h tunnel;
-  let server = Thread.create (serve listener on_line) replies in
+  let server = Thread.create (serve listener on_line on_body) replies in
   let result =
     Fun.protect
       ~finally:(fun () ->
@@ -109,15 +113,48 @@ let test_request_headers () =
   let result, _, _ =
     get
       ~headers:
-        (Http.Header.of_list [ ("X-A", "1"); ("X-B", "2"); ("X-A", "3") ])
+        (Http.Header.of_list
+           [ ("X-A", "1"); ("X-B", "2"); ("X-A", "3"); ("X-C", "") ])
       ~on_line:(fun line -> if line.[0] = 'X' then lines := line :: !lines)
       [ "HTTP/1.1 204 No Content\r\n\r\n" ]
   in
   assert (result = Ok ());
-  assert (List.rev !lines = [ "X-A: 1\r"; "X-B: 2\r"; "X-A: 3\r" ])
+  assert (List.rev !lines = [ "X-A: 1\r"; "X-B: 2\r"; "X-A: 3\r"; "X-C:\r" ])
+
+let ok = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"
+
+let test_request_body () =
+  List.iter
+    (fun (meth, body) ->
+      let request_line = ref None and received = ref None in
+      let result, response, _ =
+        get ~meth ~input:(Source.string body)
+          ~on_line:(fun line ->
+            if !request_line = None then request_line := Some line)
+          ~on_body:(fun body -> received := Some body)
+          [ ok ^ "ok" ]
+      in
+      assert (result = Ok ());
+      assert (response = "ok");
+      assert (!request_line = Some (Http.Method.to_string meth ^ " / HTTP/1.1\r"));
+      assert (!received = Some body))
+    [
+      (`POST, "hello");
+      (`POST, "");
+      (`PUT, String.make 100_000 'a');
+      (`Other "REPORT", "x");
+    ]
+
+(* The response to HEAD has the length of a body that does not follow. *)
+let test_head () =
+  match get ~meth:`HEAD [ ok ] with
+  | Ok (), "", [ response ] -> assert (Http.Response.status response = `OK)
+  | _ -> failwith "expected a response without a body"
 
 let () =
   test_final_response ();
   test_proxy ();
   test_proxy_refusal ();
-  test_request_headers ()
+  test_request_headers ();
+  test_request_body ();
+  test_head ()

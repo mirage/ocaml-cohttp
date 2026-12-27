@@ -43,10 +43,12 @@ module Net = struct
     (Input_channel.create r, w)
 end
 
-let rec read_final_response ic =
+let rec read_final_response ?(interim = 0) ic =
   Io.Response.read ic >>= function
   | `Ok res when Cohttp.Response.Private.is_interim res ->
-      read_final_response ic
+      if interim < Cohttp.Response.Private.max_interim then
+        read_final_response ~interim:(interim + 1) ic
+      else return (`Invalid "Too many interim responses")
   | result -> return result
 
 let read_response ~persistent ~meth ic =

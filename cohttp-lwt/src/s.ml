@@ -86,6 +86,30 @@ type call =
   (Cohttp.Response.t * Body.t) Lwt.t
 (** [call ?headers ?body method uri] Function type used to handle http requests
 
+    Cancelling a call, for instance with {!Lwt_unix.with_timeout}, closes its
+    connection, but only until the response arrives. A timeout while
+    [response_body] is read leaves the connection open. While this will be
+    improved in a future iteration of this library, for now to limit the time of
+    the whole request just use a separate connection and close it at the end:
+
+    {[
+    let get ~timeout uri =
+      let open Lwt.Syntax in
+      let open Cohttp_lwt_unix in
+      let ctx = Lazy.force Net.default_ctx in
+      Lwt_unix.with_timeout timeout (fun () ->
+          let* endp = Net.resolve ~ctx uri in
+          let connection = Connection.create ~persistent:false ~ctx endp in
+          Lwt.finalize
+            (fun () ->
+              let* response, body = Connection.call connection `GET uri in
+              let+ body = Cohttp_lwt.Body.to_string body in
+              (response, body))
+            (fun () ->
+              Connection.close connection;
+              Lwt.return_unit))
+    ]}
+
     @return
       [(response, response_body)] [response_body] is not buffered, but stays on
       the wire until consumed. It must therefore be consumed in a timely manner.

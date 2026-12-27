@@ -190,6 +190,45 @@ let test_interim_response () =
             Lwt.return_unit)
       >>= fun () -> Lwt_unix.close socket)
 
+(* A call fails if the server sends interim responses without end. *)
+let test_interim_limit () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >>= fun () ->
+  Lwt_unix.listen socket 1;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
+  let server =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    let oc = Lwt_io.of_fd ~mode:Lwt_io.output fd in
+    let rec loop () =
+      Lwt_io.write oc "HTTP/1.1 103 Early Hints\r\n\r\n" >>= loop
+    in
+    Lwt.catch loop (fun _ -> Lwt_unix.close fd)
+  in
+  Lwt.finalize
+    (fun () ->
+      Lwt_unix.with_timeout 2. (fun () ->
+          Lwt.try_bind
+            (fun () ->
+              Client.get (Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port ()))
+            (fun _ -> assert_failure "the call succeeded")
+            (function
+              | Failure reason ->
+                  assert_equal ~printer:Fun.id
+                    "Cohttp_lwt failed to read response: too many interim \
+                     responses"
+                    reason;
+                  Lwt.return_unit
+              | e -> Lwt.reraise e)))
+    (fun () ->
+      Lwt.cancel server;
+      Lwt_unix.close socket)
+
 (* In case persistent connections are not used, a new connection needs to be
  * opened for each request.
  * This might result in a massive amount of parallel connections. *)
@@ -427,6 +466,34 @@ let test_cache_cancel_behind () =
       Lwt.wakeup_later resume_r ();
       check_body "abcdef" first)
 
+(* A call is cancelled while it waits for a connection of a full cache. It used
+ * to be sent once a connection was free. *)
+let test_cache_cancel_full () =
+  let handler = Cache.call (Cache.create ~parallel:1 ~depth:1 ()) in
+  let started, started_r = Lwt.wait () and resume, resume_r = Lwt.wait () in
+  let target = ref "" in
+  serve_script
+    [
+      (fun read write ->
+        read () >>= fun _ ->
+        Lwt.wakeup_later started_r ();
+        answer (fun () -> resume) write >>= fun () ->
+        answer
+          (fun () ->
+            read () >|= fun s ->
+            target := List.nth (String.split_on_char ' ' s) 1)
+          write);
+    ]
+    (fun uri ->
+      let get path = handler `GET (Uri.with_path uri path) in
+      let first = get "/first" in
+      started >>= fun () ->
+      cancelled (fun () -> get "/cancelled") >>= fun () ->
+      Lwt.wakeup_later resume_r ();
+      first >>= check_body "ok" >>= fun () ->
+      get "/next" >>= check_body "ok" >|= fun () ->
+      assert_equal ~printer:Fun.id "/next" !target)
+
 (* A call is cancelled before it is sent, while the request before it is
  * written. That request does not fail, and the connection is used again. *)
 let test_cache_cancel_unsent () =
@@ -457,6 +524,37 @@ let test_cache_cancel_unsent () =
       push None;
       first >>= check_body "ok" >>= fun () ->
       handler `GET uri >>= check_body "ok")
+
+(* Connects slowly, so that what the server sends first is there to be read
+ * before a request is written. *)
+module Slow_net = struct
+  include Connection.Net
+
+  let connect_endp ~ctx endp =
+    connect_endp ~ctx endp >>= fun res ->
+    Lwt_unix.sleep 0.05 >|= fun () -> res
+end
+
+module Slow_cache =
+  Cohttp_lwt.Connection_cache.Make
+    (Cohttp_lwt.Connection.Make
+       (Slow_net))
+       (struct
+         let sleep_ns ns = Lwt_unix.sleep (Int64.to_float ns /. 1e9)
+       end)
+
+(* A server sends a response before it gets a request, and the call goes to
+ * another connection. It used to fail with [Queue.Empty]. *)
+let test_cache_unsolicited_response () =
+  serve_script
+    [
+      (fun read write ->
+        write "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\n\r\n"
+        >>= fun () -> read_to_close read);
+      answer;
+    ]
+    (fun uri ->
+      Slow_cache.call (Slow_cache.create ()) `GET uri >>= check_body "ok")
 
 (* With a cache, a call fails when no server listens. The cache then forgets
  * the failed connection: the next call reaches the server, and fails when it
@@ -590,7 +688,9 @@ let tests uri =
     ("cancel without cache", test_cancel (No_cache.call (No_cache.create ())));
     ("cancel with cache", test_cancel (Cache.call (Cache.create ())));
     ("cancel behind another call", test_cache_cancel_behind);
+    ("cancel with a full cache", test_cache_cancel_full);
     ("cancel an unsent call", test_cache_cancel_unsent);
+    ("unsolicited response with cache", test_cache_unsolicited_response);
     ("connection failure with cache", test_cache_connection_failure);
     ("failure then reset with cache", test_cache_failure_then_reset);
     ( "body failure with unknown persistence",
@@ -598,6 +698,7 @@ let tests uri =
     ("high-level interface", fun () -> test_persistent uri);
     ("persistent connection", fun () -> test_persistent uri);
     ("interim response", test_interim_response);
+    ("interim response limit", test_interim_limit);
     ("non-persistent connection", fun () -> test_non_persistent uri);
     ("unknown persistence connection", fun () -> test_unknown uri);
     ("cache", fun () -> test_cache uri);

@@ -174,17 +174,27 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
     | Closing _ | Half _ -> true
     | Closed | Failed _ -> true
 
-  let rec reader connection =
+  let rec reader ?(interim = 0) connection =
     match connection.state with
     | Connecting _ | Failed _ -> assert false
     | Closed -> Lwt.return_unit
     | Full (ic, _) | Closing (ic, _) | Half ic -> (
         Response.read ic >>= fun res ->
+        let fail reason =
+          let e = Failure ("Cohttp_lwt failed to read response: " ^ reason) in
+          shut connection (Failed e) e
+        in
         match res with
+        | `Ok _ when Queue.is_empty connection.in_flight ->
+            (* A response without a request, such as a 408 on an idle
+               connection. RFC 9112, section 9.2: close the connection. *)
+            shut connection Closed Retry
         | `Ok res when Cohttp.Response.Private.is_interim res ->
             (* An interim response precedes the final response to the same
                request (RFC 9110, section 15.2). *)
-            reader connection
+            if interim < Cohttp.Response.Private.max_interim then
+              reader ~interim:(interim + 1) connection
+            else fail "too many interim responses"
         | `Ok res ->
             if
               connection.persistent = `Unknown
@@ -255,9 +265,7 @@ module Make (Net : S.Net) : S.Connection with module Net = Net = struct
                 shut connection (Failed e) e
             | Connecting _ | Full _ | Closing _ | Half _ | Closed ->
                 shut connection Closed Retry)
-        | `Invalid reason ->
-            let e = Failure ("Cohttp_lwt failed to read response: " ^ reason) in
-            shut connection (Failed e) e)
+        | `Invalid reason -> fail reason)
 
   let call connection ?headers ?(body = `Empty) ?(absolute_form = false) meth
       uri =
