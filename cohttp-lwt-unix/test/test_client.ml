@@ -458,6 +458,37 @@ let test_cache_cancel_unsent () =
       first >>= check_body "ok" >>= fun () ->
       handler `GET uri >>= check_body "ok")
 
+(* Connects slowly, so that what the server sends first is there to be read
+ * before a request is written. *)
+module Slow_net = struct
+  include Connection.Net
+
+  let connect_endp ~ctx endp =
+    connect_endp ~ctx endp >>= fun res ->
+    Lwt_unix.sleep 0.05 >|= fun () -> res
+end
+
+module Slow_cache =
+  Cohttp_lwt.Connection_cache.Make
+    (Cohttp_lwt.Connection.Make
+       (Slow_net))
+       (struct
+         let sleep_ns ns = Lwt_unix.sleep (Int64.to_float ns /. 1e9)
+       end)
+
+(* A server sends a response before it gets a request, and the call goes to
+ * another connection. It used to fail with [Queue.Empty]. *)
+let test_cache_unsolicited_response () =
+  serve_script
+    [
+      (fun read write ->
+        write "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\n\r\n"
+        >>= fun () -> read_to_close read);
+      answer;
+    ]
+    (fun uri ->
+      Slow_cache.call (Slow_cache.create ()) `GET uri >>= check_body "ok")
+
 (* With a cache, a call fails when no server listens. The cache then forgets
  * the failed connection: the next call reaches the server, and fails when it
  * resets the connection. Both calls used to never resolve. *)
@@ -591,6 +622,7 @@ let tests uri =
     ("cancel with cache", test_cancel (Cache.call (Cache.create ())));
     ("cancel behind another call", test_cache_cancel_behind);
     ("cancel an unsent call", test_cache_cancel_unsent);
+    ("unsolicited response with cache", test_cache_unsolicited_response);
     ("connection failure with cache", test_cache_connection_failure);
     ("failure then reset with cache", test_cache_failure_then_reset);
     ( "body failure with unknown persistence",
