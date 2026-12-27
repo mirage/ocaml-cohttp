@@ -281,6 +281,36 @@ let () =
        \r\n\
        root"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and unread_body_limit socket =
+    let limit = Cohttp.Request.Private.max_unread_body in
+    let input = Eio.Buf_read.of_flow ~max_size:max_int socket in
+    let post n =
+      let response =
+        "HTTP/1.1 200 OK\r\n\
+         connection: keep-alive\r\n\
+         content-length: 7\r\n\
+         \r\n\
+         ignored"
+      in
+      Eio.Flow.copy_string
+        "POST /ignore HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n" socket;
+      Alcotest.(check string)
+        "response" response
+        (Eio.Buf_read.take (String.length response) input);
+      Eio.Flow.copy_string
+        (Printf.sprintf "%x\r\n%s\r\n" n (String.make n 'a'))
+        socket
+    in
+    Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+        post limit;
+        Eio.Flow.copy_string "0\r\n\r\n" socket;
+        post (limit + 1);
+        (* The body does not end, but the server closes the connection. *)
+        Alcotest.(check bool)
+          "connection closed" true
+          (match Eio.Buf_read.at_end_of_input input with
+          | closed -> closed
+          | exception Eio.Io _ -> true))
   and chunked_request_body socket =
     let () =
       Eio.Flow.write socket
@@ -413,6 +443,7 @@ let () =
           test_case "request body" request_body;
           test_case "GET body framing" get_body_framing;
           test_case "unread request body" unread_request_body;
+          test_case "unread request body limit" unread_body_limit;
           test_case "chunked request body" chunked_request_body;
           test_case "expect continue" expect_continue;
           test_case "request without length" request_without_length;

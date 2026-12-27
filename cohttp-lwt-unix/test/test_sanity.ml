@@ -76,6 +76,50 @@ let check_logs test () =
   if new_errs > 0 then
     Fmt.failwith "Test produced %d log messages at level >= warn" new_errs
 
+(* The handler does not read the request body. The connection is used again after
+   a body that ends within the limit, and closed after a larger one. *)
+let unread_body () =
+  let limit = Cohttp.Request.Private.max_unread_body in
+  let socket = Lwt_unix.(socket PF_INET SOCK_STREAM 0) in
+  Lwt_unix.bind socket Unix.(ADDR_INET (inet_addr_loopback, 0)) >>= fun () ->
+  Lwt_unix.listen socket 8;
+  let address = Lwt_unix.getsockname socket in
+  let callback _ _ _ = Server.respond_string ~status:`OK ~body:"ignored" () in
+  let response =
+    Printf.sprintf
+      "HTTP/1.1 200 OK\r\ncontent-length: 7\r\nconnection: %s\r\n\r\nignored"
+  in
+  let stop, stopper = Lwt.wait () in
+  let server =
+    Server.create ~stop ~mode:(`TCP (`Socket socket)) (Server.make ~callback ())
+  in
+  let check requests expected =
+    (* Reads until the server closes the connection. *)
+    let exchange () =
+      Lwt_io.with_connection address (fun (ic, oc) ->
+          Lwt_io.write oc requests >>= fun () ->
+          Lwt_io.flush oc >>= fun () -> Lwt_io.read ic)
+    in
+    Lwt_unix.with_timeout 5. exchange >|= fun responses ->
+    assert_equal ~printer:(Printf.sprintf "%S")
+      (String.concat "" (List.map response expected))
+      responses
+  in
+  let post n =
+    Printf.sprintf
+      "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n" n
+      (String.make n 'a')
+  in
+  Lwt.finalize
+    (fun () ->
+      check
+        (post limit ^ "0\r\n\r\nGET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        [ "keep-alive"; "close" ]
+      >>= fun () -> check (post (limit + 1)) [ "close" ])
+    (fun () ->
+      Lwt.wakeup_later stopper ();
+      server)
+
 let ts =
   Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
@@ -168,6 +212,7 @@ let ts =
         ("massive chunked", check_logs massive_chunked);
         ("no leaks on requests", check_logs test_no_leak);
         ("expert response", check_logs expert_pipelined);
+        ("unread request body", check_logs unread_body);
       ])
 
 let _ = ts |> run_async_tests |> Lwt_main.run

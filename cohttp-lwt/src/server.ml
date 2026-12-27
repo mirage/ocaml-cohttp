@@ -98,21 +98,32 @@ module Make (IO : S.IO) = struct
         Body.of_stream body_stream
     | `No | `Unknown -> `Empty
 
+  (* Skips what the handler has not read of a request body. [false] means that
+     too much is left, so the connection cannot be used again. *)
+  let skip_body body =
+    let rec skip left stream =
+      if left < 0 then Lwt.return_false
+      else
+        Lwt_stream.get stream >>= function
+        | None -> Lwt.return_true
+        | Some chunk -> skip (left - String.length chunk) stream
+    in
+    match body with
+    | `Stream s -> skip Cohttp.Request.Private.max_unread_body s
+    | #Cohttp.Body.t -> Lwt.return_true
+
   let handle_request callback conn req body =
     Log.debug (fun m -> m "Handle request: %a." Request.pp_hum req);
-    Lwt.finalize
-      (fun () ->
-        Lwt.catch
-          (fun () -> callback conn req body)
-          (function
-            | Out_of_memory -> Lwt.reraise Out_of_memory
-            | exn ->
-                Log.err (fun f ->
-                    f "Error handling %a: %s" Request.pp_hum req
-                      (Printexc.to_string exn));
-                respond_error ~body:"Internal Server Error" () >|= fun rsp ->
-                `Response rsp))
-      (fun () -> Body.drain_body body)
+    Lwt.catch
+      (fun () -> callback conn req body)
+      (function
+        | Out_of_memory -> Lwt.reraise Out_of_memory
+        | exn ->
+            Log.err (fun f ->
+                f "Error handling %a: %s" Request.pp_hum req
+                  (Printexc.to_string exn));
+            respond_error ~body:"Internal Server Error" () >|= fun rsp ->
+            `Response rsp)
 
   let handle_response ~keep_alive oc res body conn_closed handle_client =
     IO.catch (fun () ->
@@ -146,10 +157,14 @@ module Make (IO : S.IO) = struct
          else Lwt.return_unit)
         >>= fun () ->
         let body = read_body ic req in
-        handle_request spec.callback conn req body >>= function
+        handle_request spec.callback conn req body >>= fun response ->
+        skip_body body >>= fun skipped ->
+        match response with
         | `Response (res, body) ->
             let keep_alive =
-              Http.Request.is_keep_alive req && Http.Response.is_keep_alive res
+              skipped
+              && Http.Request.is_keep_alive req
+              && Http.Response.is_keep_alive res
             in
             let res =
               let headers =
@@ -165,7 +180,11 @@ module Make (IO : S.IO) = struct
               (fun oc -> handle_client ic oc conn spec)
         | `Expert (res, io_handler) ->
             Response.write_header res oc >>= fun () ->
-            io_handler ic oc >>= fun () -> handle_client ic oc conn spec)
+            io_handler ic oc >>= fun () ->
+            if skipped then handle_client ic oc conn spec
+            else (
+              spec.conn_closed conn;
+              Lwt.return_unit))
 
   let callback spec io_id ic oc =
     let conn_id = Connection.create () in

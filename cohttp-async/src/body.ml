@@ -59,46 +59,52 @@ let write_body write_body (body : t) writer =
   | `Strings sl -> Deferred.List.iter ~how:`Sequential sl ~f:(write_body writer)
   | `Pipe p -> Pipe.iter p ~f:(write_body writer)
 
-let transfer ~drain_on_close read_chunk ic writer =
-  Deferred.repeat_until_finished () (fun () ->
-      if (not drain_on_close) && Pipe.is_closed writer then
-        return (`Finished ())
+(* Once the consumer has closed the pipe, up to [max_skip] bytes are read and
+   ignored. The result is whether the end of the body was reached. *)
+let transfer ~max_skip read_chunk ic writer =
+  Deferred.repeat_until_finished max_skip (fun left ->
+      if left < 0 && Pipe.is_closed writer then return (`Finished false)
       else
         read_chunk ic >>= function
-        | Cohttp.Transfer.Chunk buf ->
+        | Cohttp.Transfer.Chunk buf -> (
             Pipe.write_when_ready writer ~f:(fun write -> write buf)
-            >>| fun _ -> `Repeat ()
+            >>| function
+            | `Ok () -> `Repeat left
+            | `Closed -> `Repeat (left - String.length buf))
         | Final_chunk buf ->
             Pipe.write_when_ready writer ~f:(fun write -> write buf)
-            >>| fun _ -> `Finished ()
-        | Done -> return (`Finished ()))
+            >>| fun _ -> `Finished true
+        | Done -> return (`Finished true))
 
 let pipe_of_body read_chunk ic =
   (* Keep-alive connections must drain the body before the next message. *)
-  Pipe.create_reader ~close_on_exception:false
-    (transfer ~drain_on_close:true read_chunk ic)
+  Pipe.create_reader ~close_on_exception:false (fun writer ->
+      transfer ~max_skip:Int.max_value read_chunk ic writer >>| ignore)
 
 let pipe_of_body_until_closed read_chunk ic =
   Pipe.create_reader ~close_on_exception:true (fun writer ->
       (* Closing a one-shot response closes the socket, which can interrupt a
          read already in progress. Propagate errors while the pipe is open. *)
-      Monitor.try_with (fun () ->
-          transfer ~drain_on_close:false read_chunk ic writer)
+      Monitor.try_with (fun () -> transfer ~max_skip:(-1) read_chunk ic writer)
       >>| function
-      | Ok () -> ()
+      | Ok (_ : bool) -> ()
       | Error _ when Pipe.is_closed writer -> ()
       | Error exn -> raise exn)
 
-let pipe_of_body_with_finished read_chunk ic =
+let pipe_of_body_with_finished ?(max_skip = Int.max_value) read_chunk ic =
   let finished = Ivar.create () in
   let read_chunk ic =
     read_chunk ic >>| fun chunk ->
     (match chunk with
     | Cohttp.Transfer.Chunk _ -> ()
-    | Final_chunk _ | Done -> Ivar.fill_if_empty finished ());
+    | Final_chunk _ | Done -> Ivar.fill_if_empty finished true);
     chunk
   in
-  (pipe_of_body read_chunk ic, Ivar.read finished)
+  let pipe =
+    Pipe.create_reader ~close_on_exception:false (fun writer ->
+        transfer ~max_skip read_chunk ic writer >>| Ivar.fill_if_empty finished)
+  in
+  (pipe, Ivar.read finished)
 
 module Private = struct
   let write_body = write_body

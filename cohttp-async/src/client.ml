@@ -65,8 +65,11 @@ let read_response ~persistent ~meth ic =
           let reader = Io.Response.make_body_reader res ic in
           let pipe, finished =
             if persistent then
-              Body.Private.pipe_of_body_with_finished
-                Io.Response.read_body_chunk reader
+              let pipe, finished =
+                Body.Private.pipe_of_body_with_finished
+                  Io.Response.read_body_chunk reader
+              in
+              (pipe, finished >>| ignore)
             else
               let pipe =
                 Body.Private.pipe_of_body_until_closed

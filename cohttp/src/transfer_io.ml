@@ -39,13 +39,19 @@ module Make (IO : S.IO) = struct
       remaining := -1L;
       failwith ("Malformed chunked body: " ^ msg)
 
+    (* The same limit as for the header lines. *)
+    let max_trailers = 16 * 1024
+
     (* [None] is the end of input or a line that does not end in CRLF. What
        follows such a line must not be read as the next message. *)
-    let rec junk_until_empty_line ~remaining ic =
+    let rec junk_until_empty_line ?(left = max_trailers) ~remaining ic =
       read_line ic >>= function
       | None -> fail ~remaining "invalid or missing trailer line"
       | Some "" -> return Done
-      | Some _trailer -> junk_until_empty_line ~remaining ic
+      | Some trailer ->
+          let left = left - String.length trailer - 2 in
+          if left < 0 then fail ~remaining "trailers too large"
+          else junk_until_empty_line ~left ~remaining ic
 
     let read ~remaining ic () =
       (* read between 0 and 32Kbytes of a chunk *)

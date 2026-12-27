@@ -490,6 +490,25 @@ let chunked_body_malformed () =
     "0\r\na: b\nGET /smuggled HTTP/1.1\r\n\r\n";
   check_malformed "last line without CR" "0\r\n\nGET /smuggled HTTP/1.1\r\n\r\n"
 
+let trailer_limit () =
+  let module String_io = Cohttp.Private.String_io in
+  let module Request = Cohttp.Request.Private.Make (String_io.M) in
+  let read trailers =
+    let ic =
+      String_io.open_in
+        ("POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n0\r\n"
+        ^ String.concat "" (List.init trailers (fun _ -> "abcd: ef\r\n"))
+        ^ "\r\n")
+    in
+    match Request.read ic with
+    | `Ok req -> Request.(read_body_chunk (make_body_reader req ic))
+    | _ -> Alcotest.fail "request"
+  in
+  Alcotest.(check bool) "within the limit" true (read 1600 = Transfer.Done);
+  Alcotest.check_raises "over the limit"
+    (Failure "Malformed chunked body: trailers too large") (fun () ->
+      ignore (read 1700))
+
 let expect_continue () =
   let check version length expect expected =
     let headers =
@@ -581,5 +600,6 @@ let () =
           ("read after end", `Quick, read_body_after_end);
           ("chunked", `Quick, chunked_body_valid);
           ("malformed chunked", `Quick, chunked_body_malformed);
+          ("trailer limit", `Quick, trailer_limit);
         ] );
     ]
