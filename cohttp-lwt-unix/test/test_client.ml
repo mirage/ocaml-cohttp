@@ -190,6 +190,45 @@ let test_interim_response () =
             Lwt.return_unit)
       >>= fun () -> Lwt_unix.close socket)
 
+(* A call fails if the server sends interim responses without end. *)
+let test_interim_limit () =
+  let socket = Lwt_unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Lwt_unix.bind socket (Unix.ADDR_INET (Unix.inet_addr_loopback, 0))
+  >>= fun () ->
+  Lwt_unix.listen socket 1;
+  let port =
+    match Lwt_unix.getsockname socket with
+    | Unix.ADDR_INET (_, port) -> port
+    | Unix.ADDR_UNIX _ -> assert false
+  in
+  let server =
+    Lwt_unix.accept socket >>= fun (fd, _) ->
+    Lwt_unix.read fd (Bytes.create 4096) 0 4096 >>= fun _ ->
+    let oc = Lwt_io.of_fd ~mode:Lwt_io.output fd in
+    let rec loop () =
+      Lwt_io.write oc "HTTP/1.1 103 Early Hints\r\n\r\n" >>= loop
+    in
+    Lwt.catch loop (fun _ -> Lwt_unix.close fd)
+  in
+  Lwt.finalize
+    (fun () ->
+      Lwt_unix.with_timeout 2. (fun () ->
+          Lwt.try_bind
+            (fun () ->
+              Client.get (Uri.make ~scheme:"http" ~host:"127.0.0.1" ~port ()))
+            (fun _ -> assert_failure "the call succeeded")
+            (function
+              | Failure reason ->
+                  assert_equal ~printer:Fun.id
+                    "Cohttp_lwt failed to read response: too many interim \
+                     responses"
+                    reason;
+                  Lwt.return_unit
+              | e -> Lwt.reraise e)))
+    (fun () ->
+      Lwt.cancel server;
+      Lwt_unix.close socket)
+
 (* In case persistent connections are not used, a new connection needs to be
  * opened for each request.
  * This might result in a massive amount of parallel connections. *)
@@ -659,6 +698,7 @@ let tests uri =
     ("high-level interface", fun () -> test_persistent uri);
     ("persistent connection", fun () -> test_persistent uri);
     ("interim response", test_interim_response);
+    ("interim response limit", test_interim_limit);
     ("non-persistent connection", fun () -> test_non_persistent uri);
     ("unknown persistence connection", fun () -> test_unknown uri);
     ("cache", fun () -> test_cache uri);

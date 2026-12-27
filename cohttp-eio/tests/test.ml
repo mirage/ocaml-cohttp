@@ -78,6 +78,22 @@ let () =
       "final body" "abc"
       Eio.Buf_read.(of_flow ~max_size:1024 body |> take_all)
   in
+  let interim_limit () =
+    let get n =
+      let socket = Eio_mock.Flow.make "many interim responses" in
+      let responses =
+        List.init n (fun _ -> "HTTP/1.1 103 Early Hints\r\n\r\n")
+        @ [ "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n" ]
+      in
+      Eio_mock.Flow.on_read socket [ `Return (String.concat "" responses) ];
+      let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _ -> socket) in
+      ignore
+        (Cohttp_eio.Client.get ~sw client (Uri.of_string "http://localhost/"))
+    in
+    get 100;
+    Alcotest.check_raises "limit" (Failure "Too many interim responses")
+      (fun () -> get 101)
+  in
   let line_endings () =
     let get segments =
       let socket = Eio_mock.Flow.make "line endings" in
@@ -385,6 +401,7 @@ let () =
       ( "cohttp-eio server",
         [
           Alcotest.test_case "interim response" `Quick interim_response;
+          Alcotest.test_case "interim response limit" `Quick interim_limit;
           Alcotest.test_case "line endings" `Quick line_endings;
           test_case "root" root;
           test_case "request header limit" request_limit;

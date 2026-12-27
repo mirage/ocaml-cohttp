@@ -309,6 +309,9 @@
   They still return `101 Switching Protocols` as the response.
   (#1176, #1201 @avsm)
 
+- The Lwt, Async and Eio clients fail if a server sends more than 100 interim
+  responses to a request. They used to read them without end. (@avsm)
+
 - cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
   `Content-Length` it announced, which is the size of the file when it was
   opened. If the file grew while it was being sent, the extra bytes used to
