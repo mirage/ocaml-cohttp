@@ -186,3 +186,36 @@ jobs:
       - run: opam install --with-test --deps-only cohttp-bench
       - run: opam exec -- dune build cohttp-bench
       - run: opam exec -- dune runtest cohttp-bench
+
+  property-tests:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tree
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set-up OCaml
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5"
+          dune-cache: true
+          opam-local-packages: |
+            http.opam
+            cohttp.opam
+            cohttp-lwt.opam
+            cohttp-lwt-unix.opam
+            cohttp-async.opam
+            cohttp-eio.opam
+          opam-repositories: |
+            default: https://github.com/ocaml/opam-repository.git
+            alpha: https://github.com/kit-ty-kate/opam-alpha-repository.git
+
+      - run: sudo apt-get update
+      - run: opam install --with-test --deps-only http cohttp cohttp-lwt cohttp-lwt-unix cohttp-async cohttp-eio
+      - run: opam install hegel
+      - run: opam exec -- dune build @hegel
+        env:
+          HEGEL_TEST_CASES: ${{ github.event_name == 'schedule' && 2000 || 200 }}
