@@ -29,19 +29,28 @@ module Source = struct
   let empty = Empty
   let string s = String s
 
-  let to_curl_callback t =
+  let setup t h =
     match t with
-    | Empty -> fun _ -> ""
+    | Empty -> ()
     | String s ->
         let len = String.length s in
         let pos = ref 0 in
-        fun max_asked ->
-          if !pos >= len then ""
-          else
-            let chunk_len = min (len - !pos) max_asked in
-            let res = String.sub s !pos chunk_len in
-            pos := !pos + chunk_len;
-            res
+        Curl.setopt h (CURLOPT_UPLOAD true);
+        Curl.setopt h (CURLOPT_INFILESIZELARGE (Int64.of_int len));
+        Curl.setopt h
+          (CURLOPT_READFUNCTION
+             (fun max_asked ->
+               let chunk = String.sub s !pos (min (len - !pos) max_asked) in
+               pos := !pos + String.length chunk;
+               chunk));
+        (* curl starts again if a connection it reuses turns out to be closed. *)
+        Curl.setopt h
+          (CURLOPT_SEEKFUNCTION
+             (fun offset -> function
+               | SEEK_SET ->
+                   pos := Int64.to_int offset;
+                   SEEKFUNC_OK
+               | SEEK_CUR | SEEK_END -> SEEKFUNC_CANTSEEK))
 end
 
 module String_io = Cohttp.Private.String_io
@@ -115,6 +124,10 @@ module Request = struct
     if not (Http.Private.Parser.is_field_value value) then
       invalid_arg "Invalid HTTP field value"
 
+  (* curl does not send "name: ", but turns "name;" into "name:". *)
+  let header_line (name, value) =
+    if String.trim value = "" then name ^ ";" else name ^ ": " ^ value
+
   let create (type a) ?timeout_ms ?headers method_ ~uri ~(input : Source.t)
       ~(output : a Sink.t) ~on_response : a t =
     let meth = Http.Method.to_string method_ in
@@ -130,10 +143,12 @@ module Request = struct
     Curl.setopt h (CURLOPT_CUSTOMREQUEST meth);
     Option.iter
       (fun headers ->
-        Curl.setopt h (CURLOPT_HTTPHEADER (Http.Header.to_frames headers)))
+        let lines = List.map header_line (Http.Header.to_list headers) in
+        Curl.setopt h (CURLOPT_HTTPHEADER lines))
       headers;
     Curl.setopt h (CURLOPT_HEADERFUNCTION (response_headers h on_response));
-    Curl.setopt h (CURLOPT_READFUNCTION (Source.to_curl_callback input));
+    Source.setup input h;
+    if meth = "HEAD" then Curl.setopt h (CURLOPT_NOBODY true);
     Curl.setopt h
       (CURLOPT_WRITEFUNCTION
          (match output with

@@ -202,6 +202,10 @@
   CONNECT. It now depends on cohttp for its header parser, so header lines that
   together exceed 16 KiB are an error. (#1217 @avsm, review by @rgrinberg)
 
+- cohttp-curl sends the request body. It used to send only the headers, and
+  report success. The response to a HEAD request no longer waits for a body until
+  the timeout, and headers with an empty value are sent. (@avsm)
+
 - cohttp-curl sends the request headers in the order given. It used to reverse
   them. (#1217 @avsm, review by @rgrinberg)
 
