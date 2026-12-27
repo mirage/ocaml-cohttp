@@ -42,8 +42,9 @@
 param :
 | SEMI TOK EQUAL QS { Kv ($2, $4) }
 | SEMI TOK EQUAL TOK {
-  if $2="q" then try Q (truncate (1000.*.(float_of_string $4)))
-    with Failure _ -> raise Parsing.Parse_error
+  if $2="q" then match float_of_string_opt $4 with
+    | Some q when q >= 0. && q <= 1. -> Q (truncate (1000.*.q))
+    | _ -> raise Parsing.Parse_error
   else Kv ($2, $4)
 }
 
