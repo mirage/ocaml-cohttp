@@ -45,7 +45,7 @@ module Forward = struct
 
   let check_no_proxy uri pattern =
     let host = Uri.host_with_default ~default:"" uri in
-    if String.length host = 0 then true
+    if String.length host = 0 then pattern = Wildcard
     else
       match pattern with
       | Wildcard -> true
@@ -55,7 +55,13 @@ module Forward = struct
               List.exists
                 (function
                   | Name _ -> false
-                  | Ipaddr_prefix network -> Ipaddr.Prefix.mem hostip network)
+                  | Ipaddr_prefix network -> (
+                      (* [Ipaddr.Prefix.mem] converts IPv4 addresses to IPv6, so
+                         it would find them in "::/0". *)
+                      match (hostip, network) with
+                      | V4 ip, V4 net -> Ipaddr.V4.Prefix.mem ip net
+                      | V6 ip, V6 net -> Ipaddr.V6.Prefix.mem ip net
+                      | V4 _, V6 _ | V6 _, V4 _ -> false))
                 patterns
           | Error _ ->
               let name = trim_dots ~first_leading:false host in

@@ -324,7 +324,11 @@ end = struct
       | Some p -> p
       | None -> failwith "A port is required for the CONNECT method."
     in
-    let remote_host = Option.get (Uri.host uri) in
+    let remote_host =
+      match Uri.host uri with
+      | Some host -> host
+      | None -> failwith "A host is required for the CONNECT method."
+    in
     let remote = remote_host ^ ":" ^ string_of_int remote_port
     and remote_uri = Uri.with_port uri (Some remote_port) in
     get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri

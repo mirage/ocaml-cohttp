@@ -296,6 +296,10 @@
   not a sequence of decimal digits.  Values with a sign, an underscore or
   a radix prefix such as `0x10` are no longer read as numbers. (#1172 @avsm)
 
+- cohttp: requests to a URI without a host, such as `http:/internal`, skipped
+  the configured proxy. So did requests to IPv4 addresses when `NO_PROXY` has an
+  IPv6 prefix such as `::/0`. Both now use the proxy. (@avsm)
+
 - http: `Header.get_transfer_encoding` treats a body as chunked when
   `chunked` is the final transfer coding.
   `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
