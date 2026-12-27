@@ -204,7 +204,8 @@
 
 - cohttp-curl sends the request body. It used to send only the headers, and
   report success. The response to a HEAD request no longer waits for a body until
-  the timeout, and headers with an empty value are sent. (@avsm)
+  the timeout, and headers with an empty value are sent.
+  (#1220 @avsm, review by @rgrinberg)
 
 - cohttp-curl sends the request headers in the order given. It used to reverse
   them. (#1217 @avsm, review by @rgrinberg)
@@ -230,7 +231,7 @@
   if their method is not idempotent. (#1155, #1219 @balat @avsm)
 
 - cohttp-lwt: a call that is cancelled while it waits for a free connection of
-  its `Connection_cache` is no longer sent later. (@avsm)
+  its `Connection_cache` is no longer sent later. (#1222 @avsm)
 
 - cohttp-lwt: the client closes the connection when a response body is
   truncated or malformed, and fails the other calls on that connection. The
@@ -239,7 +240,7 @@
 - cohttp-lwt: the client closes a connection when the server sends a response
   without a request, such as a 408 before the first one. The calls that wait to
   be sent fail with `Connection.Retry`, so that `Connection_cache` sends them on
-  another connection. They used to fail with `Queue.Empty`. (@avsm)
+  another connection. They used to fail with `Queue.Empty`. (#1221 @avsm)
 
 - cohttp-curl-lwt tracks requests by curl handle. Cancelling a request
   settles both promises without disturbing other requests. A multi error
@@ -310,7 +311,7 @@
   (#1176, #1201 @avsm)
 
 - The Lwt, Async and Eio clients fail if a server sends more than 100 interim
-  responses to a request. They used to read them without end. (@avsm)
+  responses to a request. They used to read them without end. (#1223 @avsm)
 
 - cohttp-lwt-unix: `Server.respond_file` sends no more bytes than the
   `Content-Length` it announced, which is the size of the file when it was
