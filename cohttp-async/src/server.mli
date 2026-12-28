@@ -99,7 +99,10 @@ val create :
   Http.Request.t ->
   response Async_kernel.Deferred.t) ->
   ('address, 'listening_on) t Async_kernel.Deferred.t
-(** Build a HTTP server, based on the [Tcp.Server] interface *)
+(** Build a HTTP server, based on the [Tcp.Server] interface.
+
+    Of the transfer codings, only [chunked] is removed from the request body:
+    see {!Http.Transfer} for requests that use others, such as [gzip]. *)
 
 module Expert : sig
   val create :

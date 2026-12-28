@@ -168,7 +168,15 @@ end
 
 module Transfer : sig
   (** Read and write the HTTP/1.1 transfer-encoding formats. Currently supported
-      are [chunked] and [content-length]. *)
+      are [chunked] and [content-length].
+
+      Other transfer codings are left for the application to decode. For
+      example, a server removes only the chunks from a request with
+      [Transfer-Encoding: gzip, chunked]: the handler sees that header and a
+      body that is still compressed. It should decompress the body, with a limit
+      on the resulting size, or reply with [501 Not Implemented] as
+      {{:https://www.rfc-editor.org/rfc/rfc9112#section-6.1} RFC 9112, section
+       6.1} advises for a coding that it does not support. *)
 
   (** The encoding format detected from the [transfer-encoding] and
       [content-length] headers *)
