@@ -256,6 +256,10 @@
   error. They used to never resolve. The connection is also closed and removed
   from its `Connection_cache`. (#1112, #1162, #1163 @lthms @balat)
 
+- cohttp-lwt: when the connection of a proxy tunnel is closed, the retry of a
+  call opens another tunnel. It used to retry on the closed connection, which
+  always failed. (#1160 @balat @avsm)
+
 - cohttp-lwt: a call of `Client` (`call`, `get`, `post`...) that fails, for
   instance because the server answers with a malformed response or the request
   body cannot be read, now only rejects its promise. It was also raised again
