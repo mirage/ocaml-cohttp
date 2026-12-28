@@ -13,8 +13,9 @@ let promise_of_lwt lwt =
            Js.Unsafe.fun_call resolve [| Js.Unsafe.inject res |]
          with e ->
            let msg = Printexc.to_string e in
-           Js.Unsafe.fun_call reject
-             [| Js.Unsafe.inject (new%js Js.error_constr (Js.string msg)) |]))
+           Lwt.return
+             (Js.Unsafe.fun_call reject
+                [| Js.Unsafe.inject (new%js Js.error_constr (Js.string msg)) |])))
 
 let () =
   Js.export_all

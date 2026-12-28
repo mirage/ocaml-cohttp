@@ -34,7 +34,7 @@ async function main() {
     const request = path => tests.request(sync, "http://localhost" + path);
     assert.deepStrictEqual(await request("/binary"), [200, text, "\r\n"]);
     assert.deepStrictEqual(await request("/text"), [200, text, "content-length: 3\r\n\r\n"]);
-    assert.deepStrictEqual(await request("/failed"), [0, "", "\r\n"]);
+    await assert.rejects(request("/failed"), /XMLHttpRequest failed/);
   }
 }
 

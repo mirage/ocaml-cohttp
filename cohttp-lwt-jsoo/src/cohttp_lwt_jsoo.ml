@@ -143,9 +143,13 @@ module Body_builder (P : Params) = struct
 
   (* [Cohttp.Response.make] adds headers that the server did not send. *)
   let construct_response xml =
-    let headers = Js.to_string xml##getAllResponseHeaders in
-    Header_io.parse (String_io.open_in headers) >|= fun headers ->
-    Http.Response.make ~status:(C.Code.status_of_code xml##.status) ~headers ()
+    if xml##.status = 0 then Lwt.fail_with "XMLHttpRequest failed"
+    else
+      let headers = Js.to_string xml##getAllResponseHeaders in
+      Header_io.parse (String_io.open_in headers) >|= fun headers ->
+      Http.Response.make
+        ~status:(C.Code.status_of_code xml##.status)
+        ~headers ()
 end
 
 module Make_api (X : sig

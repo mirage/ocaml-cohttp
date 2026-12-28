@@ -145,6 +145,10 @@
   `Sink.string_with_limit ~max_bytes` to set another limit.
   (#1217 @avsm, review by @rgrinberg)
 
+- cohttp-lwt-jsoo: a request that fails, for instance because of DNS, TLS or
+  CORS, returned a response with status 0. The call now fails with `Failure`.
+  (@avsm)
+
 - cohttp-lwt-jsoo: responses gained a `Transfer-Encoding` or `Content-Length`
   header that the server did not send. They now keep the headers as received.
   (@avsm)

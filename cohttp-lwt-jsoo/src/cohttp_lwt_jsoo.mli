@@ -17,6 +17,9 @@
 
 (** {1 HTTP client for JavaScript using XMLHttpRequest.}
 
+    A call fails with an exception if the request fails, for instance because of
+    DNS, TLS or CORS.
+
     The {!Logs} source name for this module's logger is ["cohttp.lwt.jsoo"]. To
     log the current warnings using the browser's console log, you can write a
     custom reporter or use:
