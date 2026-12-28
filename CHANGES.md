@@ -351,6 +351,10 @@
   `Transfer-Encoding: Chunked` and `Transfer-Encoding: gzip, chunked` used to
   fall back to `Content-Length` or to an unknown length. (#1173 @avsm)
 
+- `Http.Header.get_multi_concat ~list_value_only:true` and `clean_dup` missed
+  list headers written with capitals, such as `Accept`, and kept only the last
+  value. They now join all the values. (@avsm)
+
 - cohttp-bench: the `lwt_unix_server` and `async_server` benchmarks listen
   on the loopback interface only, like `eio_server` and
   `lwt_unix_server_new`. They used to listen on all interfaces. (#1175 @avsm)

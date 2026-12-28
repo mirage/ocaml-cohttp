@@ -261,7 +261,7 @@ module Header = struct
   let is_header_with_list_value =
     let tbl = Hashtbl.create (Array.length headers_with_list_values) in
     headers_with_list_values |> Array.iter (fun h -> Hashtbl.add tbl h ());
-    fun h -> Hashtbl.mem tbl h
+    fun h -> Hashtbl.mem tbl (String.lowercase_ascii h)
 
   let is_set_cookie k = caseless_equal k "set-cookie"
 

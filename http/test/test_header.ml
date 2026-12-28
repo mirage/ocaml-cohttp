@@ -249,7 +249,10 @@ let get_multi_concat_tests () =
     H.(get_multi_concat h1 "a");
   aeso "get_multi_concat ~list_value_only:true h k when mem h k = true"
     (Some "a2")
-    H.(get_multi_concat ~list_value_only:true h1 "a")
+    H.(get_multi_concat ~list_value_only:true h1 "a");
+  aeso "get_multi_concat ~list_value_only:true ignores case"
+    (Some "application/xml,text/html")
+    H.(get_multi_concat ~list_value_only:true prebuilt "Accept")
 
 let map_tests () =
   let a = ", a" in
