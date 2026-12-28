@@ -49,9 +49,12 @@ let languages = function
 let rec string_of_pl = function
   | [] -> ""
   | (k, v) :: r ->
-      let e = Stringext.quote v in
-      if v = e then sprintf ";%s=%s%s" k v (string_of_pl r)
-      else sprintf ";%s=\"%s\"%s" k e (string_of_pl r)
+      (* The parser does not accept "*" as a value without quotes. *)
+      let v =
+        if Http.Private.Parser.is_token v && v <> "*" then v
+        else Quoted_string.quote v
+      in
+      sprintf ";%s=%s%s" k v (string_of_pl r)
 
 let string_of_q = function
   | q when q < 0 -> invalid_arg (Printf.sprintf "qvalue %d must be positive" q)

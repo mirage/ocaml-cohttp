@@ -55,6 +55,8 @@ type encoding = Accept_types.encoding =
 type language = Accept_types.language = Language of string list | AnyLanguage
 [@@deriving sexp]
 
+(** These raise [Parsing.Parse_error] if the header value is malformed. *)
+
 val media_ranges : string option -> (media_range * p list) qlist
 val charsets : string option -> charset qlist
 val encodings : string option -> encoding qlist

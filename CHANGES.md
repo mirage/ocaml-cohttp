@@ -291,8 +291,16 @@
   returned the parts of a quoted string that contains an escaped quote in
   reverse order. (#1168 @avsm)
 
+- cohttp: `Accept` printed a parameter value such as `1.0` as `"1\.0"`, and did
+  not escape quotes. Values now read back as they were written. Malformed
+  headers raise `Parsing.Parse_error`. Some raised `Failure`, and a `q` value
+  outside of 0 to 1 was accepted. (@avsm)
+
 - http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
   line. (#1169 @avsm)
+
+- cohttp: `Auth.string_of_challenge` escapes quotes and backslashes in the
+  realm. (@avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
   `;` only (RFC 6265). A comma in a cookie value used to start a new

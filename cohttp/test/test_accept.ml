@@ -74,9 +74,25 @@ let valid_media_ranges =
     ( "*/*;f=\";q=0,text/plain\"",
       [ (1000, (A.AnyMedia, [ ("f", ";q=0,text/plain") ])) ] );
     ("*/*;qu=\"\\\"a\"", [ (1000, (A.AnyMedia, [ ("qu", "\"a") ])) ]);
+    ("*/*;qu=\"a\\\"b\"", [ (1000, (A.AnyMedia, [ ("qu", "a\"b") ])) ]);
+    ("*/*;qu=\"a\\\\b\"", [ (1000, (A.AnyMedia, [ ("qu", "a\\b") ])) ]);
+    ("*/*;\tq=0.5", [ (500, (A.AnyMedia, [])) ]);
   ]
 
-let invalid_media_ranges = [ ("*/*;q=.", Parsing.Parse_error) ]
+let invalid_media_ranges =
+  List.map
+    (fun s -> (s, Parsing.Parse_error))
+    [
+      "*/*;q=.";
+      "*/*;q=2";
+      "*/*;q=-1";
+      "*/*;q=nan";
+      "*/*;q=0x10";
+      "text/html;";
+      "text/(html)";
+      "text/html;a=\"b";
+      "text/html;a=\"b\\";
+    ]
 
 let valid_media_ranges_suite =
   let t_media_ranges =
@@ -116,6 +132,28 @@ let invalid_qualities_suite =
   suite_to_string_of_fail
     (fun (q, a) -> A.string_of_media_range a q)
     invalid_qualities
+
+(* A parameter value reads back as it was written. *)
+let parameter_suite =
+  List.map
+    (fun (value, written) ->
+      let test () =
+        let ranges = [ (1000, (A.AnyMedia, [ ("a", value) ])) ] in
+        let s = A.string_of_media_ranges ranges in
+        Alcotest.(check string) "written" ("*/*;q=1;a=" ^ written) s;
+        Alcotest.(check bool) "read" true (A.media_ranges (Some s) = ranges)
+      in
+      (written, `Quick, test))
+    [
+      ("utf-8", "utf-8");
+      ("1.0", "1.0");
+      ("", "\"\"");
+      ("*", "\"*\"");
+      ("a b", "\"a b\"");
+      ("a,b;q=0", "\"a,b;q=0\"");
+      ("a\"b", "\"a\\\"b\"");
+      ("a\\b", "\"a\\\\b\"");
+    ]
 
 let valid_charsets =
   [
@@ -180,6 +218,7 @@ let () =
       ("invalid string to media range", invalid_media_ranges_suite);
       ("valid media range to string", valid_qualities_suite);
       ("invalid media range to string", invalid_qualities_suite);
+      ("parameter value", parameter_suite);
       ("valid string to charset", valid_charsets_suite);
       ("valid string to encoding", valid_encodings_suite);
       ("valid string to language", valid_languages_suite);
