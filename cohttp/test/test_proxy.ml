@@ -92,6 +92,36 @@ let no_proxy_subdomain_patterns () =
   Alcotest.check' (Alcotest.option proxy) ~msg ~actual
     ~expected:(Some (Direct http_proxy))
 
+let no_proxy_ip_prefixes () =
+  let check no_proxy uri expected =
+    let proxies = proxies ~no_proxy_patterns:(Some no_proxy) in
+    Alcotest.(check bool)
+      (Printf.sprintf "%s with NO_PROXY=%s" uri no_proxy)
+      expected
+      (Proxy.get proxies (Uri.of_string uri) <> None)
+  in
+  check "10.0.0.0/8" "http://10.1.2.3" false;
+  check "10.0.0.0/8" "http://11.1.2.3" true;
+  check "10.0.0.0/8" "http://[::1]" true;
+  check "::1" "http://[::1]" false;
+  check "::/0" "http://[::1]" false;
+  check "::/0" "http://10.1.2.3" true;
+  check "::/64" "http://10.1.2.3" true;
+  check "0.0.0.0/0" "http://10.1.2.3" false
+
+(* A URI without a host used to skip the proxy. *)
+let uri_without_host () =
+  let get no_proxy_patterns uri =
+    Proxy.get (proxies ~no_proxy_patterns) (Uri.of_string uri)
+  in
+  let check = Alcotest.(check (option proxy)) in
+  List.iter
+    (fun uri ->
+      check uri (Some (Direct http_proxy)) (get None uri);
+      check uri (Some (Direct http_proxy)) (get (Some "example.com") uri);
+      check uri None (get (Some "*") uri))
+    [ "http:/internal"; "http:internal"; "http:///internal" ]
+
 let () =
   Alcotest.run "test_proxy"
     [
@@ -101,6 +131,8 @@ let () =
           ("literal pattern", `Quick, no_proxy_literal_pattern);
           ("list of patterns", `Quick, no_proxy_list_of_patterns);
           ("subdomain patterns", `Quick, no_proxy_subdomain_patterns);
+          ("IP prefixes", `Quick, no_proxy_ip_prefixes);
+          ("URI without a host", `Quick, uri_without_host);
         ] );
       ( "scheme proxies",
         [
