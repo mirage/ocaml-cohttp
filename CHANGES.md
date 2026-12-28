@@ -282,6 +282,10 @@
   and treat requests without a length as having no body.
   (#1151, #1157 @thevilledev, review by @talex5)
 
+- cohttp: `Request.make` puts brackets around an IPv6 address in the `Host`
+  header, as in `[::1]:8080`. Servers rejected `::1:8080`.
+  (#997 @benjamreis @avsm)
+
 - cohttp: the Accept header lexer builds a quoted string in linear time.
   It used to take time quadratic in the number of escaped quotes, and also
   returned the parts of a quoted string that contains an escaped quote in

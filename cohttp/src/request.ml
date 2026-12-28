@@ -57,7 +57,11 @@ let make ?(meth = `GET) ?(version = `HTTP_1_1) ?encoding
     | None -> (
         match Uri.scheme uri with
         | Some "httpunix" -> ""
-        | _ -> Uri.host_with_default ~default:"localhost" uri ^ port ())
+        | _ ->
+            let host = Uri.host_with_default ~default:"localhost" uri in
+            (* [Uri.host] removes the brackets of an IPv6 address. *)
+            let ipv6 = String.contains host ':' && host.[0] <> '[' in
+            (if ipv6 then "[" ^ host ^ "]" else host) ^ port ())
     | Some host -> if String.contains host ':' then host else host ^ port ()
   in
 

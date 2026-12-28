@@ -363,6 +363,17 @@ let null_content_length_header () =
   Alcotest.(check string)
     "null content-length header are sent" expected (Buffer.to_string output)
 
+let ipv6_host () =
+  let host ?meth uri =
+    let r = Cohttp.Request.make ?meth (Uri.of_string uri) in
+    Header.get (Cohttp.Request.headers r) "host"
+  in
+  let check = Alcotest.(check (option string)) in
+  check "no port" (Some "[::1]") (host "http://[::1]/");
+  check "port" (Some "[::1]:8080") (host "http://[::1]:8080/");
+  check "CONNECT" (Some "[::1]:443") (host ~meth:`CONNECT "https://[::1]/");
+  check "IPv4" (Some "127.0.0.1:8080") (host "http://127.0.0.1:8080/")
+
 let useless_null_content_length_header () =
   let output = Buffer.create 1024 in
   let () =
@@ -531,6 +542,7 @@ let () =
         ] );
       ( "Encoding",
         [
+          ("IPv6 address in Host", `Quick, ipv6_host);
           ("expect continue", `Quick, expect_continue);
           ("from content-length header", `Quick, encoding_content_length_header);
           ( "from transfer-encoding header",
