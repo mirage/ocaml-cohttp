@@ -261,7 +261,7 @@ module Header = struct
   let is_header_with_list_value =
     let tbl = Hashtbl.create (Array.length headers_with_list_values) in
     headers_with_list_values |> Array.iter (fun h -> Hashtbl.add tbl h ());
-    fun h -> Hashtbl.mem tbl h
+    fun h -> Hashtbl.mem tbl (String.lowercase_ascii h)
 
   let is_set_cookie k = caseless_equal k "set-cookie"
 
@@ -343,13 +343,16 @@ module Header = struct
   let get_connection_close headers =
     match get headers "connection" with Some "close" -> true | _ -> false
 
-  (* The body is chunked when chunked is the final transfer coding. Codings
-     are case-insensitive and the list may contain empty elements. *)
+  (* The transfer codings, last one first. They are case-insensitive and the
+     list may contain empty elements. *)
+  let transfer_codings te =
+    String.split_on_char ',' (String.lowercase_ascii te)
+    |> List.rev_map String.trim
+    |> List.filter (fun c -> c <> "")
+
+  (* The body is chunked when chunked is the final transfer coding. *)
   let is_chunked te =
-    let codings = List.map String.trim (String.split_on_char ',' te) in
-    match List.rev (List.filter (fun c -> c <> "") codings) with
-    | last :: _ -> caseless_equal last "chunked"
-    | [] -> false
+    match transfer_codings te with "chunked" :: _ -> true | _ -> false
 
   (* Parse the transfer-encoding and content-length headers to
    * determine how to decode a body *)
@@ -1192,9 +1195,10 @@ module Parser = struct
     | [ _ ], None ->
         if Header.get_content_range headers = None then
           raise_notrace (Msg "Invalid Content-Length")
-    | [], Some te ->
-        if not (Header.is_chunked te) then
-          raise_notrace (Msg "Final request transfer coding must be chunked")
+    | [], Some te -> (
+        match Header.transfer_codings te with
+        | "chunked" :: rest when not (List.mem "chunked" rest) -> ()
+        | _ -> raise_notrace (Msg "Invalid Transfer-Encoding"))
     | [], None ->
         if Header.mem headers "content-range" then
           raise_notrace (Msg "Content-Range without request body framing")
