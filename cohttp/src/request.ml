@@ -57,7 +57,11 @@ let make ?(meth = `GET) ?(version = `HTTP_1_1) ?encoding
     | None -> (
         match Uri.scheme uri with
         | Some "httpunix" -> ""
-        | _ -> Uri.host_with_default ~default:"localhost" uri ^ port ())
+        | _ ->
+            let host = Uri.host_with_default ~default:"localhost" uri in
+            (* [Uri.host] removes the brackets of an IPv6 address. *)
+            let ipv6 = String.contains host ':' && host.[0] <> '[' in
+            (if ipv6 then "[" ^ host ^ "]" else host) ^ port ())
     | Some host -> if String.contains host ':' then host else host ^ port ()
   in
 
@@ -77,7 +81,9 @@ let make ?(meth = `GET) ?(version = `HTTP_1_1) ?encoding
     | _, _, _ -> headers
   in
   let resource =
-    if absolute_form then Uri.to_string uri else Uri.path_and_query uri
+    if meth = `CONNECT then host
+    else if absolute_form then Uri.to_string uri
+    else Uri.path_and_query uri
   in
   let headers =
     match encoding with
@@ -201,14 +207,14 @@ module Make (IO : S.IO) = struct
 
   let write_header req oc =
     let fst_line =
-      Printf.sprintf "%s %s %s\r\n"
+      Printf.sprintf "%s %s %s"
         (Http.Method.to_string req.meth)
-        (if req.meth = `CONNECT then Option.get (Header.get req.headers "host")
-         else if req.resource = "" then "/"
-         else req.resource)
+        (if req.resource = "" then "/" else req.resource)
         (Http.Version.to_string req.version)
+      (* As in [Header.to_string], keep the method and the target on one line. *)
+      |> String.map (function '\r' | '\n' | '\000' -> ' ' | c -> c)
     in
-    IO.write oc fst_line >>= fun _ -> Header_IO.write req.headers oc
+    IO.write oc (fst_line ^ "\r\n") >>= fun _ -> Header_IO.write req.headers oc
 
   let make_body_writer ~flush req oc =
     Transfer_IO.make_writer ~flush (Header.get_transfer_encoding req.headers) oc
@@ -229,6 +235,8 @@ module Make (IO : S.IO) = struct
 end
 
 module Private = struct
+  let max_unread_body = 256 * 1024
+
   let expects_continue req =
     Http.Request.version req = `HTTP_1_1
     && Http.Request.has_body req = `Yes

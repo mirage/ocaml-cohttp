@@ -119,6 +119,14 @@ let respond_string ?headers ~status ~body () =
 let respond ?headers ~status ~body () response =
   respond ?encoding:None ?headers ~status ~body () response
 
+(* Skips what the handler has not read of a request body. [false] means that too
+   much is left, so the connection cannot be used again. *)
+let skip_body body =
+  let buf = Eio.Buf_read.of_flow ~max_size:4096 body in
+  match Eio.Buf_read.skip (Cohttp.Request.Private.max_unread_body + 1) buf with
+  | () -> false
+  | exception End_of_file -> true
+
 let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
   let id = (Cohttp.Connection.create () [@ocaml.warning "-3"]) in
   let rec handle () =
@@ -151,9 +159,7 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
             Logs.info (fun m ->
                 m "%a: connection reset" Eio.Net.Sockaddr.pp peer_address)
         in
-        if Cohttp.Request.is_keep_alive request then (
-          Eio.Flow.copy body Eio.Flow.null;
-          handle ())
+        if Cohttp.Request.is_keep_alive request && skip_body body then handle ()
   in
   handle ()
 

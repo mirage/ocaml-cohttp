@@ -71,18 +71,20 @@ module Body_builder (P : Params) = struct
 
   (* perform the body transfer in chunks from string. *)
   let chunked_body_str text =
-    let body_len = text##.length in
+    (* convert before cutting: a chunk can end inside of a character *)
+    let text = P.convert_body_string text in
+    let body_len = String.length text in
     let pos = ref 0 in
     let chunkerizer () =
       if !pos = body_len then Lwt.return C.Transfer.Done
       else if !pos + P.chunk_size >= body_len then (
-        let str = text##(substring_toEnd !pos) in
+        let str = String.sub text !pos (body_len - !pos) in
         pos := body_len;
-        Lwt.return (C.Transfer.Final_chunk (P.convert_body_string str)))
+        Lwt.return (C.Transfer.Final_chunk str))
       else
-        let str = text##(substring !pos (!pos + P.chunk_size)) in
+        let str = String.sub text !pos P.chunk_size in
         pos := !pos + P.chunk_size;
-        Lwt.return (C.Transfer.Chunk (P.convert_body_string str))
+        Lwt.return (C.Transfer.Chunk str)
     in
     if body_len = 0 then CLB.empty
     else CLB.of_stream (CLB.create_stream chunkerizer ())
@@ -140,6 +142,16 @@ module Body_builder (P : Params) = struct
       | false -> respText ()
     in
     get b
+
+  (* [Cohttp.Response.make] adds headers that the server did not send. *)
+  let construct_response xml =
+    if xml##.status = 0 then Lwt.fail_with "XMLHttpRequest failed"
+    else
+      let headers = Js.to_string xml##getAllResponseHeaders in
+      Header_io.parse (String_io.open_in headers) >|= fun headers ->
+      Http.Response.make
+        ~status:(C.Code.status_of_code xml##.status)
+        ~headers ()
 end
 
 module Make_api (X : sig
@@ -247,18 +259,7 @@ module Make_client_async (P : Params) = Make_api (struct
                 (* Note; a type checker subversion seems to be possible here (4.01.0).
                  * Remove the type constraint on Lwt.task above and return any old
                  * guff here.  It'll compile and crash in the browser! *)
-                (* (re-)construct the response *)
-                let resp_headers = Js.to_string xml##getAllResponseHeaders in
-                let channel = String_io.open_in resp_headers in
-                let response =
-                  Lwt.(
-                    Header_io.parse channel >|= fun resp_headers ->
-                    Cohttp.Response.make ~version:`HTTP_1_1
-                      ~status:(C.Code.status_of_code xml##.status)
-                      ~encoding:(CLB.transfer_encoding body)
-                      ~headers:resp_headers ())
-                in
-                Lwt.wakeup wake (response, body)
+                Lwt.wakeup wake (Bb.construct_response xml, body)
               with
               | e
               (* If we exhaust the stack, it is possible that
@@ -332,29 +333,19 @@ module Make_client_sync (P : Params) = Make_api (struct
           xml##(send (Js.Opt.return (Obj.magic bs))))
     >>= fun _body ->
     let body = Bb.construct_body xml in
-    (* (re-)construct the response *)
-    let resp_headers = Js.to_string xml##getAllResponseHeaders in
-    Header_io.parse (String_io.open_in resp_headers) >>= fun resp_headers ->
-    let response =
-      Response.make ~version:`HTTP_1_1
-        ~status:(Cohttp.Code.status_of_code xml##.status)
-        ~encoding:(CLB.transfer_encoding body)
-        ~headers:resp_headers ()
-    in
-
-    Lwt.return (response, body)
+    Bb.construct_response xml >|= fun response -> (response, body)
 end)
 
 module Client = Make_client_async (struct
   let chunked_response = true
   let chunk_size = 128 * 1024
-  let convert_body_string = Js.to_bytestring
+  let convert_body_string = Js.to_string
   let with_credentials = false
 end)
 
 module Client_sync = Make_client_sync (struct
   let chunked_response = false
   let chunk_size = 0
-  let convert_body_string = Js.to_bytestring
+  let convert_body_string = Js.to_string
   let with_credentials = false
 end)

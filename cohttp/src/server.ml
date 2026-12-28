@@ -42,6 +42,9 @@ module type S = sig
     callback:(conn -> Http.Request.t -> body -> response IO.t) ->
     unit ->
     t
+  (** [make ~callback ()] is a server that calls [callback] for each request. Of
+      the transfer codings, only [chunked] is removed from the body: see
+      {!Http.Transfer} for requests that use others, such as [gzip]. *)
 
   val respond :
     ?headers:Http.Header.t ->

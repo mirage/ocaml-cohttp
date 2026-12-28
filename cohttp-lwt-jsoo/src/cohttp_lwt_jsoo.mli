@@ -17,6 +17,9 @@
 
 (** {1 HTTP client for JavaScript using XMLHttpRequest.}
 
+    A call fails with an exception if the request fails, for instance because of
+    DNS, TLS or CORS.
+
     The {!Logs} source name for this module's logger is ["cohttp.lwt.jsoo"]. To
     log the current warnings using the browser's console log, you can write a
     custom reporter or use:
@@ -35,8 +38,9 @@ module type Params = sig
   (** Size of chunks. It must be positive when [chunked_response] is [true]. *)
 
   val convert_body_string : Js_of_ocaml.Js.js_string Js_of_ocaml.Js.t -> string
-  (** JavaScript string to OCaml conversion. [Js.to_bytestring] or
-      [Js.to_string] *)
+  (** JavaScript string to OCaml conversion, for a browser that only returns
+      text. Use [Js.to_string], which gives UTF-8. [Js.to_bytestring] is wrong
+      for characters above U+00FF. *)
 
   val with_credentials : bool
   (** Whether withCredentials property of XHR is set. *)

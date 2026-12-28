@@ -27,12 +27,15 @@ module Private : sig
       that will be closed with the pipe. *)
 
   val pipe_of_body_with_finished :
+    ?max_skip:int ->
     ('a -> Cohttp.Transfer.chunk Deferred.t) ->
     'a ->
-    string Pipe.Reader.t * unit Deferred.t
+    string Pipe.Reader.t * bool Deferred.t
   (** [pipe_of_body_with_finished read_chunk ic] is [pipe_of_body read_chunk ic]
-      paired with a deferred that is determined once the whole body has been
-      read from [ic], even if the pipe was closed earlier. *)
+      paired with a deferred that becomes [true] once the whole body has been
+      read from [ic], even if the pipe was closed earlier. It becomes [false],
+      and nothing more is read, if the body goes on for more than [max_skip]
+      bytes after the pipe was closed. There is no limit by default. *)
 
   val disable_chunked_encoding : t -> (t * int64) Deferred.t
   val drain : t -> unit Deferred.t

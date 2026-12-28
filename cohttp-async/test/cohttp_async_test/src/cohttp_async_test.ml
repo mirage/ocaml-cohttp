@@ -24,27 +24,20 @@ let expert ?(rsp = Cohttp.Response.make ()) f _req _body =
 let const rsp _req _body = rsp >>| response
 let response_sequence = Cohttp_test.response_sequence failwith
 
-let get_port =
-  let port = ref 10_080 in
-  fun () ->
-    let v = !port in
-    Int.incr port;
-    v
-
-let temp_server ?port spec callback =
-  let port = match port with None -> get_port () | Some p -> p in
-  let uri = Uri.of_string ("http://0.0.0.0:" ^ Int.to_string port) in
+let temp_server spec callback =
   let server =
     Server.create_expert ~on_handler_error:`Raise
-      (Async.Tcp.Where_to_listen.of_port port) (fun ~body _sock req ->
+      Async.Tcp.Where_to_listen.of_port_chosen_by_os (fun ~body _sock req ->
         spec req body)
   in
   server >>= fun server ->
+  let port = Server.listening_on server in
+  let uri = Uri.of_string ("http://0.0.0.0:" ^ Int.to_string port) in
   callback uri >>= fun res ->
   Server.close server >>| fun () -> res
 
-let test_server_s ?port ?(name = "Cohttp Server Test") spec f =
-  temp_server ?port spec (fun uri ->
+let test_server_s ?(name = "Cohttp Server Test") spec f =
+  temp_server spec (fun uri ->
       Logs.info (fun m -> m "Test %s running on %s" name (Uri.to_string uri));
       let tests = f uri in
       let results =

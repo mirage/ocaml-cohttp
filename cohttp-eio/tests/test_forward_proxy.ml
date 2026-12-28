@@ -18,34 +18,33 @@ let t_meth : Http.Method.t Alcotest.testable =
   Alcotest.testable Http.Method.pp (fun a b -> Http.Method.compare a b = 0)
 
 (* The proxy server sends every request to the `Req_data` side channel and
-   always responds with 200. *)
-let run_proxy_server server_port net sw =
+   always responds with 200. Returns its port. *)
+let run_proxy_server net sw =
   let handler ~sw _conn request body =
     let _ = Eio.Buf_read.(of_flow ~max_size:max_int body |> take_all) in
     Eio.Fiber.fork ~sw (fun () -> Req_data.send request);
     Cohttp_eio.Server.respond_string ~status:`OK ~body:"" ()
   in
   let socket =
-    Eio.Net.listen net ~sw ~backlog:128 ~reuse_addr:true ~reuse_port:true
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, server_port))
+    Eio.Net.listen net ~sw ~backlog:128 (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
   and server = Cohttp_eio.Server.make ~callback:(handler ~sw) () in
-  Eio.Fiber.fork_daemon ~sw @@ fun () ->
-  let () = Cohttp_eio.Server.run socket server ~on_error:raise in
-  `Stop_daemon
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      let () = Cohttp_eio.Server.run socket server ~on_error:raise in
+      `Stop_daemon);
+  match Eio.Net.listening_addr socket with
+  | `Tcp (_, port) -> port
+  | `Unix _ -> assert false
 
 let () =
-  (* Different tests run in parallel, so the port should be unique among
-     tests *)
-  let server_port = 4243 in
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let server_port = run_proxy_server env#net sw in
   let () =
     Cohttp_eio.Client.set_proxies
       ~default_proxy:
         (Uri.of_string @@ Printf.sprintf "http://127.0.0.1:%d" server_port)
       ()
   in
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let () = run_proxy_server server_port env#net sw in
   let client =
     let noop_https_wrapper = Some (fun _ f -> f) in
     Cohttp_eio.Client.make ~https:noop_https_wrapper env#net

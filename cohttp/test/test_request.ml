@@ -363,6 +363,17 @@ let null_content_length_header () =
   Alcotest.(check string)
     "null content-length header are sent" expected (Buffer.to_string output)
 
+let ipv6_host () =
+  let host ?meth uri =
+    let r = Cohttp.Request.make ?meth (Uri.of_string uri) in
+    Header.get (Cohttp.Request.headers r) "host"
+  in
+  let check = Alcotest.(check (option string)) in
+  check "no port" (Some "[::1]") (host "http://[::1]/");
+  check "port" (Some "[::1]:8080") (host "http://[::1]:8080/");
+  check "CONNECT" (Some "[::1]:443") (host ~meth:`CONNECT "https://[::1]/");
+  check "IPv4" (Some "127.0.0.1:8080") (host "http://127.0.0.1:8080/")
+
 let useless_null_content_length_header () =
   let output = Buffer.create 1024 in
   let () =
@@ -378,6 +389,20 @@ let useless_null_content_length_header () =
   in
   Alcotest.(check string)
     "null content-length header are not sent for bodyless methods" expected
+    (Buffer.to_string output)
+
+let request_on_one_line () =
+  let output = Buffer.create 1024 in
+  Request.write_header
+    {
+      Cohttp.Request.headers = Header.init ();
+      meth = `Other "A\r\nB";
+      resource = "/ HTTP/1.1\r\nX: y\n\000";
+      version = `HTTP_1_1;
+    }
+    output;
+  Alcotest.(check string)
+    "one line" "A  B / HTTP/1.1  X: y   HTTP/1.1\r\n\r\n"
     (Buffer.to_string output)
 
 (* An input buffer of [capacity] bytes over [src]. Like a full Bytebuffer, a
@@ -427,6 +452,37 @@ let t_parse_result_string : string Parse_result.t Alcotest.testable =
       | `Eof -> Format.fprintf fmt "`Eof"
       | `Ok s -> Format.fprintf fmt "`Ok %s" s)
     ( = )
+
+let write_header req =
+  let output = Buffer.create 1024 in
+  Request.write_header req output;
+  Buffer.to_string output
+
+let connect_written_as_read () =
+  List.iter
+    (fun header ->
+      let input = Buffer.create 1024 in
+      Test_io.write input header;
+      match Request.read input with
+      | `Ok req -> Alcotest.(check string) "header" header (write_header req)
+      | _ -> Alcotest.fail "request")
+    [
+      "CONNECT example.com:443 HTTP/1.1\r\n\r\n";
+      "CONNECT example.com:443 HTTP/1.1\r\nhost: other.example:80\r\n\r\n";
+    ]
+
+let make_connect () =
+  let uri = Uri.of_string "https://example.com/path" in
+  let req = Cohttp.Request.make ~meth:`CONNECT ~absolute_form:true uri in
+  Alcotest.(check string)
+    "resource" "example.com:443"
+    (Cohttp.Request.resource req);
+  Alcotest.(check string)
+    "uri" "//example.com:443"
+    (Uri.to_string (Cohttp.Request.uri req));
+  Alcotest.(check (option string))
+    "host" (Some "example.com:443")
+    (Header.get (Cohttp.Request.headers req) "host")
 
 let read_header_larger_than_buffer () =
   let read src =
@@ -490,6 +546,25 @@ let chunked_body_malformed () =
     "0\r\na: b\nGET /smuggled HTTP/1.1\r\n\r\n";
   check_malformed "last line without CR" "0\r\n\nGET /smuggled HTTP/1.1\r\n\r\n"
 
+let trailer_limit () =
+  let module String_io = Cohttp.Private.String_io in
+  let module Request = Cohttp.Request.Private.Make (String_io.M) in
+  let read trailers =
+    let ic =
+      String_io.open_in
+        ("POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n0\r\n"
+        ^ String.concat "" (List.init trailers (fun _ -> "abcd: ef\r\n"))
+        ^ "\r\n")
+    in
+    match Request.read ic with
+    | `Ok req -> Request.(read_body_chunk (make_body_reader req ic))
+    | _ -> Alcotest.fail "request"
+  in
+  Alcotest.(check bool) "within the limit" true (read 1600 = Transfer.Done);
+  Alcotest.check_raises "over the limit"
+    (Failure "Malformed chunked body: trailers too large") (fun () ->
+      ignore (read 1700))
+
 let expect_continue () =
   let check version length expect expected =
     let headers =
@@ -517,6 +592,7 @@ let () =
         ] );
       ( "Encoding",
         [
+          ("IPv6 address in Host", `Quick, ipv6_host);
           ("expect continue", `Quick, expect_continue);
           ("from content-length header", `Quick, encoding_content_length_header);
           ( "from transfer-encoding header",
@@ -530,6 +606,7 @@ let () =
           ( "useless null content-length",
             `Quick,
             useless_null_content_length_header );
+          ("line breaks in the request line", `Quick, request_on_one_line);
         ] );
       ( "Parse URI",
         [
@@ -572,6 +649,8 @@ let () =
         ] );
       ( "Read",
         [
+          ("CONNECT written as read", `Quick, connect_written_as_read);
+          ("CONNECT made", `Quick, make_connect);
           ( "header larger than the buffer",
             `Quick,
             read_header_larger_than_buffer );
@@ -581,5 +660,6 @@ let () =
           ("read after end", `Quick, read_body_after_end);
           ("chunked", `Quick, chunked_body_valid);
           ("malformed chunked", `Quick, chunked_body_malformed);
+          ("trailer limit", `Quick, trailer_limit);
         ] );
     ]

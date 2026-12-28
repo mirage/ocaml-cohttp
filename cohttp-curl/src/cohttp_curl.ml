@@ -69,14 +69,20 @@ let read_response ic =
       | _ -> None)
   | _ -> None
 
+(* The limit of libcurl 8.3 and later. Older versions have none. *)
+let max_headers = 300 * 1024
+
 (* libcurl delivers complete lines, including any interim responses and
    trailers. A short return from the callback reports a parse error to curl. *)
 let response_headers curl on_response =
   let head = Buffer.create 1024 in
+  let received = ref 0 in
   let finished = ref false in
   fun line ->
     let len = String.length line in
+    received := !received + len;
     if !finished then len
+    else if !received > max_headers then 0
     else (
       Buffer.add_string head line;
       match line with

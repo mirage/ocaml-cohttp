@@ -65,7 +65,7 @@
   the `Content-Length` of a response is not a number, or has several values that
   differ. The clients used the last value, or read until the connection closed.
   Equal values are joined into one, and `Content-Length` is removed from a
-  chunked response. (@avsm)
+  chunked response. (#1218 @avsm)
 
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
   when the header lines together exceed 16 KiB, counting all CRLFs. This
@@ -99,6 +99,11 @@
   line. It used to return `Done`, and a server then read the bytes after a
   line that ends in a bare LF as another request. A body whose sender closes
   the connection straight after the last chunk is now an error. (#1212 @avsm)
+
+- A client could keep the Lwt, Async and Eio servers reading a request body that
+  the handler ignored, without end. They now close the connection when more than
+  256 KiB of the body is left. A chunked body with more than 16 KiB of trailers
+  is now an error. (#1235 @avsm)
 
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
@@ -145,6 +150,18 @@
   `Sink.string_with_limit ~max_bytes` to set another limit.
   (#1217 @avsm, review by @rgrinberg)
 
+- cohttp-lwt-jsoo: a request that fails, for instance because of DNS, TLS or
+  CORS, returned a response with status 0. The call now fails with `Failure`.
+  (#1237 @avsm)
+
+- cohttp-lwt-jsoo: responses gained a `Transfer-Encoding` or `Content-Length`
+  header that the server did not send. They now keep the headers as received.
+  (#1237 @avsm)
+
+- cohttp-lwt-jsoo: if the browser only returns text, characters above U+00FF
+  gave a body that is not a valid string. `Client` and `Client_sync` now encode
+  the text as UTF-8. (#1237 @avsm)
+
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
   or negative. Such clients used to loop forever on non-empty response
@@ -189,6 +206,11 @@
   waiting for permission to send the body could previously hang.
   (#979, #1201, #1212 @edwintorok @avsm)
 
+- A line break in an outgoing header let untrusted data, such as a redirect
+  `Location`, add headers or start another message. cohttp now replaces CR, LF
+  and NUL with spaces when it writes headers and request lines.
+  (#1227 @avsm)
+
 - `Http.Header.clean_dup` avoids repeated scans and string copies on large
   header lists by grouping fields in a hash table and joining each list
   of values once. Field names remain case-insensitive. (#1190 @avsm)
@@ -206,6 +228,10 @@
   report success. The response to a HEAD request no longer waits for a body until
   the timeout, and headers with an empty value are sent.
   (#1220 @avsm, review by @rgrinberg)
+
+- cohttp-curl: with libcurl older than 8.3, a server could fill the memory with
+  response headers. The request now fails after 300 KiB of them, as it does with
+  newer versions. (#1236 @avsm)
 
 - cohttp-curl sends the request headers in the order given. It used to reverse
   them. (#1217 @avsm, review by @rgrinberg)
@@ -252,6 +278,10 @@
   error. They used to never resolve. The connection is also closed and removed
   from its `Connection_cache`. (#1112, #1162, #1163 @lthms @balat)
 
+- cohttp-lwt: when the connection of a proxy tunnel is closed, the retry of a
+  call opens another tunnel. It used to retry on the closed connection, which
+  always failed. (#1160, #1228 @balat @avsm)
+
 - cohttp-lwt: a call of `Client` (`call`, `get`, `post`...) that fails, for
   instance because the server answers with a malformed response or the request
   body cannot be read, now only rejects its promise. It was also raised again
@@ -274,17 +304,33 @@
   and treat requests without a length as having no body.
   (#1151, #1157 @thevilledev, review by @talex5)
 
+- cohttp: `Request.make` puts brackets around an IPv6 address in the `Host`
+  header, as in `[::1]:8080`. Servers rejected `::1:8080`.
+  (#997, #1229 @benjamreis @avsm)
+
 - cohttp: the Accept header lexer builds a quoted string in linear time.
   It used to take time quadratic in the number of escaped quotes, and also
   returned the parts of a quoted string that contains an escaped quote in
   reverse order. (#1168 @avsm)
 
+- cohttp: `Accept` printed a parameter value such as `1.0` as `"1\.0"`, and did
+  not escape quotes. Values now read back as they were written. Malformed
+  headers raise `Parsing.Parse_error`. Some raised `Failure`, and a `q` value
+  outside of 0 to 1 was accepted. (#1233 @avsm)
+
 - http: `read_line` now returns `Some ""` for an unbuffered empty CRLF
   line. (#1169 @avsm)
+
+- cohttp: `Auth.string_of_challenge` escapes quotes and backslashes in the
+  realm. (#1233 @avsm)
 
 - cohttp: `Cookie.Set_cookie_hdr.extract` splits a `Set-Cookie` value on
   `;` only (RFC 6265). A comma in a cookie value used to start a new
   attribute, so `id=a,secure` could set the `Secure` flag. (#1170 @avsm)
+
+- cohttp: writing a CONNECT request replaced its target with the `Host` header,
+  and raised `Invalid_argument` without one. The target is now `resource`, which
+  `Request.make` sets to the host and port. (#1232 @avsm)
 
 - http: `Header.get_content_range` and `Header.get_transfer_encoding` no
   longer raise `End_of_file` on a truncated `Content-Range` value such as
@@ -295,6 +341,10 @@
 - http: `Header.get_content_range` handles Content-Length values that are
   not a sequence of decimal digits.  Values with a sign, an underscore or
   a radix prefix such as `0x10` are no longer read as numbers. (#1172 @avsm)
+
+- cohttp: requests to a URI without a host, such as `http:/internal`, skipped
+  the configured proxy. So did requests to IPv4 addresses when `NO_PROXY` has an
+  IPv6 prefix such as `::/0`. Both now use the proxy. (#1231 @avsm)
 
 - http: `Header.get_transfer_encoding` treats a body as chunked when
   `chunked` is the final transfer coding.

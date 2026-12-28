@@ -15,10 +15,9 @@ module type S = sig
   val expert : ?rsp:Http.Response.t -> (ic -> oc -> unit io) -> spec
   val const : (Http.Response.t * body) io -> spec
   val response_sequence : spec list -> spec
-  val temp_server : ?port:int -> spec -> (Uri.t -> 'a io) -> 'a io
+  val temp_server : spec -> (Uri.t -> 'a io) -> 'a io
 
   val test_server_s :
-    ?port:int ->
     ?name:string ->
     spec ->
     (Uri.t -> (string * async_test) list) ->
@@ -26,15 +25,6 @@ module type S = sig
 
   val run_async_tests : OUnit.test io -> OUnit.test_results io
 end
-
-let port =
-  Random.self_init ();
-  ref (1024 + Random.int 40000)
-
-let next_port () =
-  let current_port = !port in
-  incr port;
-  current_port
 
 let response_sequence fail responses =
   let xs = ref responses in

@@ -224,20 +224,6 @@ end = struct
       depth;
     }
 
-  let rec request conn ?headers ?body ?absolute_form meth uri retry =
-    Lwt.catch
-      (fun () -> Connection.call conn ?headers ?body ?absolute_form meth uri)
-      (function
-        | Retry -> (
-            match body with
-            | Some (`Stream _) -> Lwt.fail Retry
-            | None | Some `Empty | Some (`String _) | Some (`Strings _) ->
-                if retry <= 0 then Lwt.fail Retry
-                else
-                  request conn ?headers ?body ?absolute_form meth uri (retry - 1)
-            )
-        | e -> Lwt.fail e)
-
   let rec get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri =
     let finalise connection =
       let rec remove keep =
@@ -259,7 +245,7 @@ end = struct
       let proxy =
         Connection.create ~persistent:true ~finalise ~ctx:self.ctx proxy_endp
       in
-      request proxy ~headers:self.proxy_headers `CONNECT remote_uri self.retry
+      Connection.call proxy ~headers:self.proxy_headers `CONNECT remote_uri
       >>= fun (resp, _body) ->
       let code = resp |> Http.Response.status |> Cohttp.Code.code_of_status in
       if not (Cohttp.Code.is_success code) then
@@ -324,12 +310,29 @@ end = struct
       | Some p -> p
       | None -> failwith "A port is required for the CONNECT method."
     in
-    let remote_host = Option.get (Uri.host uri) in
+    let remote_host =
+      match Uri.host uri with
+      | Some host -> host
+      | None -> failwith "A host is required for the CONNECT method."
+    in
     let remote = remote_host ^ ":" ^ string_of_int remote_port
     and remote_uri = Uri.with_port uri (Some remote_port) in
-    get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri
-    >>= fun tunnel ->
-    request tunnel.remote ?headers ?body ?absolute_form meth uri self.retry
+    let rec request retry =
+      Lwt.catch
+        (fun () ->
+          (* A connection that failed with [Retry] is closed: get another. *)
+          get_connection self ~proxy_endp ~remote ~remote_host ~remote_uri
+          >>= fun tunnel ->
+          Connection.call tunnel.remote ?headers ?body ?absolute_form meth uri)
+        (function
+          | Retry -> (
+              match body with
+              | Some (`Stream _) -> raise Retry
+              | None | Some `Empty | Some (`String _) | Some (`Strings _) ->
+                  if retry <= 0 then raise Retry else request (retry - 1))
+          | e -> Lwt.reraise e)
+    in
+    request self.retry
 end
 
 module Proxy = Cohttp.Proxy.Forward

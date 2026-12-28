@@ -34,7 +34,7 @@ let server_noisy =
   |> response_sequence
 
 let ts_noisy =
-  Cohttp_lwt_unix_test.test_server_s ~port:10193 server_noisy (fun uri ->
+  Cohttp_lwt_unix_test.test_server_s server_noisy (fun uri ->
       let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
       let empty_chunk () =
         Client.get ~ctx uri >>= fun (_, body) ->

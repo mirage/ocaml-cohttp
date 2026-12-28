@@ -73,7 +73,9 @@ module Context : sig
   (** [request t] returns the HTTP request *)
 
   val read_body : t -> string Lwt.t
-  (** [read_body t] read the request body as a string *)
+  (** [read_body t] read the request body as a string. Of the transfer codings,
+      only [chunked] is removed: see {!Http.Transfer} for requests that use
+      others, such as [gzip]. *)
 
   val discard_body : t -> unit Lwt.t
   (** [discard_body t] discard the request body *)

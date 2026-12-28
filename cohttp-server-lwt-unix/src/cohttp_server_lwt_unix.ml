@@ -308,15 +308,7 @@ module Context = struct
       let* () = Lwt_io.write_char t.oc ' ' in
       let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
       let* () = Lwt_io.write t.oc "\r\n" in
-      let* () =
-        Http.Header.to_list headers
-        |> Lwt_list.iter_s (fun (k, v) ->
-            let* () = Lwt_io.write t.oc k in
-            let* () = Lwt_io.write t.oc ": " in
-            let* () = Lwt_io.write t.oc v in
-            Lwt_io.write t.oc "\r\n")
-      in
-      let* () = Lwt_io.write t.oc "\r\n" in
+      let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
       Body.write body t.oc
     in
     Lwt.wakeup_later t.response_send response;

@@ -29,9 +29,11 @@ rule header_value = parse
   | '=' { EQUAL }
   | '\"' { QS (String.concat "" (List.rev (qs [] lexbuf))) }
   | (token)+ as tok { TOK tok }
-  | ' ' { header_value lexbuf }
+  | ' ' | '\t' { header_value lexbuf }
   | eof { EOI }
+  | _ { raise Parsing.Parse_error }
 and qs sl = parse
-  | "\\\"" { qs ("\""::sl) lexbuf }
-  | "\"" { sl }
-  | [^'"']+ as s { qs (s::sl) lexbuf }
+  | '\\' (_ as c) { qs (String.make 1 c::sl) lexbuf }
+  | '"' { sl }
+  | [^'"''\\']+ as s { qs (s::sl) lexbuf }
+  | _ | eof { raise Parsing.Parse_error }

@@ -12,7 +12,7 @@ let server req body =
   Cohttp_async_test.const (Cohttp_async.Server.respond `OK) req body
 
 let test =
-  Cohttp_async_test.test_server_s ~port:25291 server (fun uri ->
+  Cohttp_async_test.test_server_s server (fun uri ->
       let ctx = C.Context.create () in
       let call path ms =
         let uri = Uri.with_path uri path |> Uri.to_string in
