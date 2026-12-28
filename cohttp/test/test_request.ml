@@ -428,6 +428,37 @@ let t_parse_result_string : string Parse_result.t Alcotest.testable =
       | `Ok s -> Format.fprintf fmt "`Ok %s" s)
     ( = )
 
+let write_header req =
+  let output = Buffer.create 1024 in
+  Request.write_header req output;
+  Buffer.to_string output
+
+let connect_written_as_read () =
+  List.iter
+    (fun header ->
+      let input = Buffer.create 1024 in
+      Test_io.write input header;
+      match Request.read input with
+      | `Ok req -> Alcotest.(check string) "header" header (write_header req)
+      | _ -> Alcotest.fail "request")
+    [
+      "CONNECT example.com:443 HTTP/1.1\r\n\r\n";
+      "CONNECT example.com:443 HTTP/1.1\r\nhost: other.example:80\r\n\r\n";
+    ]
+
+let make_connect () =
+  let uri = Uri.of_string "https://example.com/path" in
+  let req = Cohttp.Request.make ~meth:`CONNECT ~absolute_form:true uri in
+  Alcotest.(check string)
+    "resource" "example.com:443"
+    (Cohttp.Request.resource req);
+  Alcotest.(check string)
+    "uri" "//example.com:443"
+    (Uri.to_string (Cohttp.Request.uri req));
+  Alcotest.(check (option string))
+    "host" (Some "example.com:443")
+    (Header.get (Cohttp.Request.headers req) "host")
+
 let read_header_larger_than_buffer () =
   let read src =
     let ic =
@@ -572,6 +603,8 @@ let () =
         ] );
       ( "Read",
         [
+          ("CONNECT written as read", `Quick, connect_written_as_read);
+          ("CONNECT made", `Quick, make_connect);
           ( "header larger than the buffer",
             `Quick,
             read_header_larger_than_buffer );

@@ -77,7 +77,9 @@ let make ?(meth = `GET) ?(version = `HTTP_1_1) ?encoding
     | _, _, _ -> headers
   in
   let resource =
-    if absolute_form then Uri.to_string uri else Uri.path_and_query uri
+    if meth = `CONNECT then host
+    else if absolute_form then Uri.to_string uri
+    else Uri.path_and_query uri
   in
   let headers =
     match encoding with
@@ -203,9 +205,7 @@ module Make (IO : S.IO) = struct
     let fst_line =
       Printf.sprintf "%s %s %s\r\n"
         (Http.Method.to_string req.meth)
-        (if req.meth = `CONNECT then Option.get (Header.get req.headers "host")
-         else if req.resource = "" then "/"
-         else req.resource)
+        (if req.resource = "" then "/" else req.resource)
         (Http.Version.to_string req.version)
     in
     IO.write oc fst_line >>= fun _ -> Header_IO.write req.headers oc
