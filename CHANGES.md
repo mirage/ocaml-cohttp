@@ -1,4 +1,4 @@
-## dev
+## v7.0.0 (2026-12-28)
 
 ### Build requirements
 
@@ -9,13 +9,15 @@
 
 ### API changes
 
+The module interfaces are unchanged, but several behaviours have changed
+to tighten up security and robustness to unusual HTTP traffic.
+
 #### Breaking changes
 
 - `Http.Request.has_body` and `Cohttp.Request.has_body` now use the framing
-  headers regardless of the HTTP method. Both return
-  `` `Yes `` for GET and HEAD requests with a positive `Content-Length` or
-  chunked encoding. With no framing headers, they return `` `No `` even for
-  methods such as POST that used to return `` `Unknown ``.
+  headers regardless of the HTTP method. Both return `Yes` for GET/HEAD
+  requests with a `Content-Length` or chunked encoding. With no framing headers, they
+  return `No` even for methods such as POST that used to return `Unknown`.
   (#1152 @thevilledev @talex5)
 
 - http: `Http.Private.Parser.parse_request` now returns `Error (Msg _)` for a
@@ -34,24 +36,24 @@
   `chunked`. Requests with `Content-Range` must also supply an explicit
   `Content-Length` or `Transfer-Encoding`. (#1189 @avsm)
 
-- cohttp and cohttp-server-lwt-unix now reject requests whose request line
+- cohttp, cohttp-server-lwt-unix: reject requests whose request line
   and headers exceed the input buffer (16 KiB by default). The reader reports
   `Request header too large`. Previously, a refill could succeed without
   adding any bytes, causing the reader to loop forever on `cohttp-mirage`
   and `cohttp-server-lwt-unix`. (#1180 @avsm)
 
-- cohttp-eio limits the request line and headers of each request to 16 KiB in
+- cohttp-eio: limits the request line and headers of each request to 16 KiB in
   total, and the server replies with `400 Bad Request` to larger requests. The
   client raises `Failure "Response header too large"` if the status line or
   the headers of a response exceed 16 KiB. The body is not limited.
   (#1191, #1199, #1212 @avsm, review by @talex5)
 
-- cohttp-eio only accepts lines that end in CRLF when it reads response
+- cohttp-eio: only accept lines that end in CRLF when it reads response
   headers and chunked bodies, like the other backends. It used to accept a
   bare LF, and a last line without a line ending, so a body cut off in the
   middle of a chunk size could look complete. (#1212 @avsm)
 
-- The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
+- http: The `read_line` function in `Http_bytebuffer.Bytebuffer.Make` raises
   `Failure "HTTP line too long"` when a line exceeds 16 KiB including CRLF,
   even across multiple reads. Discard the connection after this error.
   (#1192 @avsm)
@@ -61,24 +63,24 @@
   value, path or domain contains `;`, CR, LF or NUL. These characters could
   introduce extra cookie attributes or header lines. (#1183 @avsm)
 
-- `Response.read` in cohttp returns `` `Invalid "Invalid Content-Length" `` when
+- cohttp: `Response.read` returns `` `Invalid "Invalid Content-Length" `` when
   the `Content-Length` of a response is not a number, or has several values that
   differ. The clients used the last value, or read until the connection closed.
   Equal values are joined into one, and `Content-Length` is removed from a
   chunked response. (#1218 @avsm)
 
-- `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
+- cohttp: `Response.read` returns `Invalid "Response header too large"`
   when the header lines together exceed 16 KiB, counting all CRLFs. This
   bounds the memory used by many short header lines. The status line only has
   the limit of a single line. Discard the connection after this error.
   (#1199, #1212 @avsm)
 
-- `Response.read` unfolds obsolete HTTP/1.1 response header continuations
+- cohttp: `Response.read` unfolds obsolete HTTP/1.1 response header continuations
   into the preceding value. A continuation before the first field is
   invalid. Request parsing still rejects folded lines.
   (#1033, #1038, #1200 @askvortsov1 @husong998 @avsm)
 
-- `Response.read` returns `` `Invalid "Invalid or missing header line" `` when
+- cohttp: `Response.read` returns `Invalid "Invalid or missing header line"` when
   the input ends before the empty line that ends the headers, or when a header
   line does not end in CRLF. It used to return the headers read so far, and
   the clients reported a response cut short as a success. (#1213 @avsm)
