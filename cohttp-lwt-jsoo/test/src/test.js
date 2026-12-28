@@ -5,7 +5,7 @@ const assert = require("assert");
 const text = "a".repeat(128 * 1024 + 1);
 const replies = {
   "/binary": { status: 200, response: new TextEncoder().encode(text).buffer },
-  "/text": { status: 200, responseText: text },
+  "/text": { status: 200, headers: "content-length: 3\r\n", responseText: text },
   "/failed": { status: 0, response: null },
 };
 
@@ -20,7 +20,7 @@ global.XMLHttpRequest = class {
     setTimeout(() => this.onreadystatechange?.());
   }
   getAllResponseHeaders() {
-    return "";
+    return this.headers ?? "";
   }
 };
 
@@ -32,9 +32,9 @@ async function main() {
   assert(!tests.chunkSizeRejected(1));
   for (const sync of [false, true]) {
     const request = path => tests.request(sync, "http://localhost" + path);
-    assert.deepStrictEqual(await request("/binary"), [200, text]);
-    assert.deepStrictEqual(await request("/text"), [200, text]);
-    assert.deepStrictEqual(await request("/failed"), [0, ""]);
+    assert.deepStrictEqual(await request("/binary"), [200, text, "\r\n"]);
+    assert.deepStrictEqual(await request("/text"), [200, text, "content-length: 3\r\n\r\n"]);
+    assert.deepStrictEqual(await request("/failed"), [0, "", "\r\n"]);
   }
 }
 

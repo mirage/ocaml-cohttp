@@ -30,7 +30,13 @@ let () =
             Http.Response.status response |> Cohttp.Code.code_of_status
           in
           Js.array
-            [| Js.Unsafe.inject status; Js.Unsafe.inject @@ Js.string body |]
+            [|
+              Js.Unsafe.inject status;
+              Js.Unsafe.inject @@ Js.string body;
+              Js.Unsafe.inject
+              @@ Js.string
+              @@ Http.Header.to_string (Http.Response.headers response);
+            |]
         in
         promise_of_lwt f
 

@@ -145,6 +145,10 @@
   `Sink.string_with_limit ~max_bytes` to set another limit.
   (#1217 @avsm, review by @rgrinberg)
 
+- cohttp-lwt-jsoo: responses gained a `Transfer-Encoding` or `Content-Length`
+  header that the server did not send. They now keep the headers as received.
+  (@avsm)
+
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
   or negative. Such clients used to loop forever on non-empty response

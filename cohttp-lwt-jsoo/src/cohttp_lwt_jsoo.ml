@@ -140,6 +140,12 @@ module Body_builder (P : Params) = struct
       | false -> respText ()
     in
     get b
+
+  (* [Cohttp.Response.make] adds headers that the server did not send. *)
+  let construct_response xml =
+    let headers = Js.to_string xml##getAllResponseHeaders in
+    Header_io.parse (String_io.open_in headers) >|= fun headers ->
+    Http.Response.make ~status:(C.Code.status_of_code xml##.status) ~headers ()
 end
 
 module Make_api (X : sig
@@ -247,18 +253,7 @@ module Make_client_async (P : Params) = Make_api (struct
                 (* Note; a type checker subversion seems to be possible here (4.01.0).
                  * Remove the type constraint on Lwt.task above and return any old
                  * guff here.  It'll compile and crash in the browser! *)
-                (* (re-)construct the response *)
-                let resp_headers = Js.to_string xml##getAllResponseHeaders in
-                let channel = String_io.open_in resp_headers in
-                let response =
-                  Lwt.(
-                    Header_io.parse channel >|= fun resp_headers ->
-                    Cohttp.Response.make ~version:`HTTP_1_1
-                      ~status:(C.Code.status_of_code xml##.status)
-                      ~encoding:(CLB.transfer_encoding body)
-                      ~headers:resp_headers ())
-                in
-                Lwt.wakeup wake (response, body)
+                Lwt.wakeup wake (Bb.construct_response xml, body)
               with
               | e
               (* If we exhaust the stack, it is possible that
@@ -332,17 +327,7 @@ module Make_client_sync (P : Params) = Make_api (struct
           xml##(send (Js.Opt.return (Obj.magic bs))))
     >>= fun _body ->
     let body = Bb.construct_body xml in
-    (* (re-)construct the response *)
-    let resp_headers = Js.to_string xml##getAllResponseHeaders in
-    Header_io.parse (String_io.open_in resp_headers) >>= fun resp_headers ->
-    let response =
-      Response.make ~version:`HTTP_1_1
-        ~status:(Cohttp.Code.status_of_code xml##.status)
-        ~encoding:(CLB.transfer_encoding body)
-        ~headers:resp_headers ()
-    in
-
-    Lwt.return (response, body)
+    Bb.construct_response xml >|= fun response -> (response, body)
 end)
 
 module Client = Make_client_async (struct
