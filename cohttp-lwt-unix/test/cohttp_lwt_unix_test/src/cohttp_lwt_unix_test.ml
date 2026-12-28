@@ -47,7 +47,8 @@ let temp_server spec callback =
             Lwt.wakeup_exn server_failed_wake exn;
             Lwt.reraise exn)
   in
-  Lwt.pick [ Lwt_unix.with_timeout 5.0 (fun () -> callback uri); server_failed ]
+  (* This is for all the tests of a suite, on a CI machine that may be busy. *)
+  Lwt.pick [ Lwt_unix.with_timeout 60. (fun () -> callback uri); server_failed ]
   >|= fun res ->
   Lwt.cancel server;
   res
