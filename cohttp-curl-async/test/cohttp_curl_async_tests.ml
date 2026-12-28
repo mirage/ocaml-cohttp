@@ -90,7 +90,7 @@ let request_body uri () =
       | Error e -> failwith (C.Error.message e))
 
 let test =
-  Cohttp_async_test.test_server_s ~port:25_290 server (fun uri ->
+  Cohttp_async_test.test_server_s server (fun uri ->
       [
         ( "simple request",
           fun () ->

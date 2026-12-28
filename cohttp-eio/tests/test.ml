@@ -35,20 +35,20 @@ let handler _conn request body =
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
+  let socket =
+    Eio.Net.listen env#net ~sw ~backlog:128
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let addr = Eio.Net.listening_addr socket in
   let () =
-    let socket =
-      Eio.Net.listen env#net ~sw ~backlog:128 ~reuse_addr:true ~reuse_port:true
-        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 4242))
-    and server = Cohttp_eio.Server.make ~callback:handler () in
+    let server = Cohttp_eio.Server.make ~callback:handler () in
     Eio.Fiber.fork_daemon ~sw @@ fun () ->
     let () = Cohttp_eio.Server.run socket server ~on_error:raise in
     `Stop_daemon
   in
   let test_case name f =
     let f () =
-      let socket =
-        Eio.Net.connect ~sw env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 4242))
-      in
+      let socket = Eio.Net.connect ~sw env#net addr in
       f socket
     in
     Alcotest.test_case name `Quick f
@@ -380,8 +380,7 @@ let () =
   and partial_body_reads socket =
     let client = Cohttp_eio.Client.make_generic (fun ~sw:_ _uri -> socket) in
     let _response, body =
-      Cohttp_eio.Client.get ~sw client
-        (Uri.of_string "http://localhost:4242/big")
+      Cohttp_eio.Client.get ~sw client (Uri.of_string "http://localhost/big")
     in
     let out = Buffer.create (String.length big_body) in
     let cs = Cstruct.create 100 in

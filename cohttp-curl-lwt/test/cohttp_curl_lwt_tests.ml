@@ -87,7 +87,7 @@ let request_body uri () =
     [ "hello"; String.make 3_000_000 'a' ]
 
 let test =
-  Cohttp_lwt_unix_test.test_server_s ~port:25_190 server (fun uri ->
+  Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       [
         ( "simple request",
           fun () ->

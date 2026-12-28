@@ -65,7 +65,7 @@
   the `Content-Length` of a response is not a number, or has several values that
   differ. The clients used the last value, or read until the connection closed.
   Equal values are joined into one, and `Content-Length` is removed from a
-  chunked response. (@avsm)
+  chunked response. (#1218 @avsm)
 
 - `Response.read` in cohttp returns `` `Invalid "Response header too large" ``
   when the header lines together exceed 16 KiB, counting all CRLFs. This
