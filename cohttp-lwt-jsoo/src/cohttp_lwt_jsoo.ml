@@ -71,18 +71,20 @@ module Body_builder (P : Params) = struct
 
   (* perform the body transfer in chunks from string. *)
   let chunked_body_str text =
-    let body_len = text##.length in
+    (* convert before cutting: a chunk can end inside of a character *)
+    let text = P.convert_body_string text in
+    let body_len = String.length text in
     let pos = ref 0 in
     let chunkerizer () =
       if !pos = body_len then Lwt.return C.Transfer.Done
       else if !pos + P.chunk_size >= body_len then (
-        let str = text##(substring_toEnd !pos) in
+        let str = String.sub text !pos (body_len - !pos) in
         pos := body_len;
-        Lwt.return (C.Transfer.Final_chunk (P.convert_body_string str)))
+        Lwt.return (C.Transfer.Final_chunk str))
       else
-        let str = text##(substring !pos (!pos + P.chunk_size)) in
+        let str = String.sub text !pos P.chunk_size in
         pos := !pos + P.chunk_size;
-        Lwt.return (C.Transfer.Chunk (P.convert_body_string str))
+        Lwt.return (C.Transfer.Chunk str)
     in
     if body_len = 0 then CLB.empty
     else CLB.of_stream (CLB.create_stream chunkerizer ())
@@ -337,13 +339,13 @@ end)
 module Client = Make_client_async (struct
   let chunked_response = true
   let chunk_size = 128 * 1024
-  let convert_body_string = Js.to_bytestring
+  let convert_body_string = Js.to_string
   let with_credentials = false
 end)
 
 module Client_sync = Make_client_sync (struct
   let chunked_response = false
   let chunk_size = 0
-  let convert_body_string = Js.to_bytestring
+  let convert_body_string = Js.to_string
   let with_credentials = false
 end)

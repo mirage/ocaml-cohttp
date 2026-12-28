@@ -2,7 +2,8 @@
 
 const assert = require("assert");
 
-const text = "a".repeat(128 * 1024 + 1);
+// A chunk ends inside of the leaf.
+const text = "a".repeat(128 * 1024 - 1) + "🌿 café";
 const replies = {
   "/binary": { status: 200, response: new TextEncoder().encode(text).buffer },
   "/text": { status: 200, headers: "content-length: 3\r\n", responseText: text },

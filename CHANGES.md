@@ -153,6 +153,10 @@
   header that the server did not send. They now keep the headers as received.
   (@avsm)
 
+- cohttp-lwt-jsoo: if the browser only returns text, characters above U+00FF
+  gave a body that is not a valid string. `Client` and `Client_sync` now encode
+  the text as UTF-8. (@avsm)
+
 - cohttp-lwt-jsoo: `Make_client_async` and `Make_client_sync` raise
   `Invalid_argument` if `chunked_response` is `true` and `chunk_size` is zero
   or negative. Such clients used to loop forever on non-empty response
