@@ -34,6 +34,10 @@
   `chunked`. Requests with `Content-Range` must also supply an explicit
   `Content-Length` or `Transfer-Encoding`. (#1189 @avsm)
 
+- `Http.Private.Parser.parse_request` accepted `Transfer-Encoding: chunked,
+  chunked` but only one layer was decoded. It now returns `Error (Msg _)`.
+  (@avsm)
+
 - cohttp and cohttp-server-lwt-unix now reject requests whose request line
   and headers exceed the input buffer (16 KiB by default). The reader reports
   `Request header too large`. Previously, a refill could succeed without

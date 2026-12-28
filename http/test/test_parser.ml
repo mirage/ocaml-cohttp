@@ -252,6 +252,8 @@ let request_framing () =
       "Content-Length: -1";
       "Content-Length: 99999999999999999999";
       "Transfer-Encoding: chunked, gzip";
+      "Transfer-Encoding: chunked, chunked";
+      "Transfer-Encoding: Chunked\r\nTransfer-Encoding: gzip, chunked";
       "Content-Range: bytes 0-2/8";
     ];
   List.iter ~f:(check true)
