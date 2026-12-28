@@ -9,7 +9,4 @@
  (alias runjstest)
  (deps test.js cohttp_lwt_jsoo_test.bc.js)
  (action
-  (setenv
-   NODE_PATH
-   "%{project_root}/cohttp-lwt-jsoo/test/node_modules"
-   (run ./test.js))))
+  (run ./test.js)))
