@@ -25,9 +25,8 @@ let client uri ofile meth' =
   in
   let resp, response_body =
     match (resp, response_body) with
-    | Ok _, Error _ | Error _, Ok _ -> assert false
     | Ok x, Ok y -> (x, y)
-    | Error _, Error e ->
+    | _, Error e | Error e, _ ->
         Format.eprintf "error: %s@.%!" (Curl.Error.message e);
         exit 1
   in

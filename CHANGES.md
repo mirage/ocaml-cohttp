@@ -216,6 +216,10 @@
   the timeout, and headers with an empty value are sent.
   (#1220 @avsm, review by @rgrinberg)
 
+- cohttp-curl: with libcurl older than 8.3, a server could fill the memory with
+  response headers. The request now fails after 300 KiB of them, as it does with
+  newer versions. (@avsm)
+
 - cohttp-curl sends the request headers in the order given. It used to reverse
   them. (#1217 @avsm, review by @rgrinberg)
 
