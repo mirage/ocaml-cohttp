@@ -235,6 +235,8 @@ module Make (IO : S.IO) = struct
 end
 
 module Private = struct
+  let max_unread_body = 256 * 1024
+
   let expects_continue req =
     Http.Request.version req = `HTTP_1_1
     && Http.Request.has_body req = `Yes

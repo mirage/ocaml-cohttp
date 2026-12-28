@@ -187,6 +187,41 @@ let server_body_closed_early () =
   assert_equal ~printer:(String.concat ~sep:", ") [ "/first"; "/second" ]
     (List.rev !paths)
 
+let unread_body_limit () =
+  (* The handler does not read the request body. The connection is used again
+     after a body that ends within the limit, and closed after a larger one. *)
+  let limit = Request.Private.max_unread_body in
+  Server.create ~on_handler_error:`Raise
+    Async_unix.Tcp.Where_to_listen.of_port_chosen_by_os (fun ~body:_ _ _ ->
+      Server.respond_string "OK")
+  >>= fun server ->
+  let port = Server.listening_on server in
+  Async_unix.Tcp.connect
+    (Async_unix.Tcp.Where_to_connect.of_host_and_port
+       { host = "127.0.0.1"; port })
+  >>= fun (_, rd, wr) ->
+  Async_unix.Writer.set_raise_when_consumer_leaves wr false;
+  let post n =
+    Async_unix.Writer.write wr
+      "POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n";
+    read_head rd [] >>= fun head ->
+    assert_equal (Some "HTTP/1.1 200 OK") (List.hd head);
+    Async_unix.Reader.really_read rd (Bytes.create 2) >>| fun _ ->
+    Async_unix.Writer.writef wr "%x\r\n%s\r\n" n (chunk n)
+  in
+  Async_unix.Clock.with_timeout (span_ms 5000.)
+    ( post limit >>= fun () ->
+      Async_unix.Writer.write wr "0\r\n\r\n";
+      (* The server may hold one more chunk, of up to 32 KiB, in the pipe. *)
+      post (limit + 0x8000 + 1) >>= fun () ->
+      try_with (fun () -> Async_unix.Reader.contents rd) )
+  >>= fun result ->
+  Async_unix.Writer.close wr >>= fun () ->
+  Server.close server >>| fun () ->
+  match result with
+  | `Result _ -> ()
+  | `Timeout -> assert_failure "the server did not close the connection"
+
 let client_body_closed_early () =
   (* The next request on a connection waits until the body of the previous
      response has been read, even if its pipe was closed early. *)
@@ -297,6 +332,7 @@ let body_closed_early =
     ("interim response limit", interim_limit);
     ("expect continue", expect_continue);
     ("server request body closed early", server_body_closed_early);
+    ("unread request body limit", unread_body_limit);
     ("client response body closed early", client_body_closed_early);
   ]
   |> Deferred.List.map ~how:`Sequential ~f:(fun (name, test) ->

@@ -38,5 +38,10 @@ module Private : sig
   val expects_continue : t -> bool
   (** Whether the server should send [100 Continue] before reading the body. *)
 
+  val max_unread_body : int
+  (** The servers skip a request body that the handler has not read, so that the
+      next request can follow. They close the connection instead if there is
+      more than this left. The value is that of Go's HTTP server. *)
+
   module Make (IO : S.IO) : S.Http_io with type t = t and module IO = IO
 end

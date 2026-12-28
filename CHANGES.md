@@ -100,6 +100,11 @@
   line that ends in a bare LF as another request. A body whose sender closes
   the connection straight after the last chunk is now an error. (#1212 @avsm)
 
+- A client could keep the Lwt, Async and Eio servers reading a request body that
+  the handler ignored, without end. They now close the connection when more than
+  256 KiB of the body is left. A chunked body with more than 16 KiB of trailers
+  is now an error. (@avsm)
+
 - cohttp-server-lwt-unix: `Context.read_body` and `Context.discard_body`
   now fail with `Failure` on malformed or truncated chunked requests,
   including chunk sizes outside the RFC 9112 grammar. (#1185 @avsm)
