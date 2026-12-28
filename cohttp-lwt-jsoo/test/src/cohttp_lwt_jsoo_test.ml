@@ -1,4 +1,4 @@
-module Client = Cohttp_lwt_jsoo.Client
+open Cohttp_lwt_jsoo
 module Js = Js_of_ocaml.Js
 
 let _Promise = Js.Unsafe.global##._Promise
@@ -13,22 +13,31 @@ let promise_of_lwt lwt =
            Js.Unsafe.fun_call resolve [| Js.Unsafe.inject res |]
          with e ->
            let msg = Printexc.to_string e in
-           Js.Unsafe.fun_call reject
-             [| Js.Unsafe.inject (new%js Js.error_constr (Js.string msg)) |]))
+           Lwt.return
+             (Js.Unsafe.fun_call reject
+                [| Js.Unsafe.inject (new%js Js.error_constr (Js.string msg)) |])))
 
 let () =
   Js.export_all
     object%js
-      method request uri =
+      method request sync uri =
         let f () =
           let uri = Uri.of_string (Js.to_string uri) in
-          let* response, body = Client.get uri in
+          let* response, body =
+            if Js.to_bool sync then Client_sync.get uri else Client.get uri
+          in
           let+ body = Cohttp_lwt.Body.to_string body in
           let status =
             Http.Response.status response |> Cohttp.Code.code_of_status
           in
           Js.array
-            [| Js.Unsafe.inject status; Js.Unsafe.inject @@ Js.string body |]
+            [|
+              Js.Unsafe.inject status;
+              Js.Unsafe.inject @@ Js.string body;
+              Js.Unsafe.inject
+              @@ Js.string
+              @@ Http.Header.to_string (Http.Response.headers response);
+            |]
         in
         promise_of_lwt f
 
