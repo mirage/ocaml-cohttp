@@ -189,6 +189,10 @@
   waiting for permission to send the body could previously hang.
   (#979, #1201, #1212 @edwintorok @avsm)
 
+- A line break in an outgoing header let untrusted data, such as a redirect
+  `Location`, add headers or start another message. cohttp now replaces CR, LF
+  and NUL with spaces when it writes headers and request lines. (@avsm)
+
 - `Http.Header.clean_dup` avoids repeated scans and string copies on large
   header lists by grouping fields in a hash table and joining each list
   of values once. Field names remain case-insensitive. (#1190 @avsm)

@@ -321,7 +321,14 @@ let to_string_tests () =
      accept: text/html\r\n\
      content-length: 100\r\n\
      \r\n"
-    H.(to_string prebuilt)
+    H.(to_string prebuilt);
+  let h = H.of_list [ ("a\r\nb: c", "d"); ("e", "f\r\ng: h\n\000") ] in
+  aes "to_string on one line" "a  b: c: d\r\ne: f  g: h  \r\n\r\n"
+    (H.to_string h);
+  aesl "to_lines on one line"
+    [ "a  b: c: d\r\n"; "e: f  g: h  \r\n" ]
+    (H.to_lines h);
+  aesl "to_frames on one line" [ "a  b: c: d"; "e: f  g: h  " ] (H.to_frames h)
 
 let many_headers () =
   let size = 1000000 in
