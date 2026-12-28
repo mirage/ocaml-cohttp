@@ -298,6 +298,10 @@
   `;` only (RFC 6265). A comma in a cookie value used to start a new
   attribute, so `id=a,secure` could set the `Secure` flag. (#1170 @avsm)
 
+- cohttp: writing a CONNECT request replaced its target with the `Host` header,
+  and raised `Invalid_argument` without one. The target is now `resource`, which
+  `Request.make` sets to the host and port. (@avsm)
+
 - http: `Header.get_content_range` and `Header.get_transfer_encoding` no
   longer raise `End_of_file` on a truncated `Content-Range` value such as
   `bytes 0-1/`, and ignore a range whose end is before its start, which gave
