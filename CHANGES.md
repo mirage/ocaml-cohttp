@@ -1,3 +1,9 @@
+## dev
+
+- cohttp-lwt: a server stopped serving other clients while it read the rest of a
+  response body whose client had left. It now serves them between two chunks.
+  (#1243 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
