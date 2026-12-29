@@ -26,6 +26,9 @@ module type S = sig
     callback:(conn -> Http.Request.t -> body -> response_action IO.t) ->
     unit ->
     t
+  (** [make_response_action ?conn_closed ~callback ()] is a server that calls
+      [callback] for each request, and [conn_closed] when a connection ends,
+      whether the client or the server closes it, or after an error. *)
 
   val make_expert :
     ?conn_closed:(conn -> unit) ->

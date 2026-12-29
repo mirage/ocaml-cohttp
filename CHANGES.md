@@ -1,3 +1,9 @@
+## dev
+
+- cohttp-eio: `conn_closed` is called at the end of every connection. It used to
+  be skipped when the server closed the connection, or after an error.
+  (#1244 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

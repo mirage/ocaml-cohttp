@@ -132,11 +132,8 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
   let rec handle () =
     match read input with
     | `Eof ->
-        let () =
-          Logs.info (fun m ->
-              m "%a: disconnected" Eio.Net.Sockaddr.pp peer_address)
-        in
-        conn_closed (conn, id)
+        Logs.info (fun m ->
+            m "%a: disconnected" Eio.Net.Sockaddr.pp peer_address)
     | exception Eio.Io (Eio.Net.E (Connection_reset _), _) ->
         let () =
           Logs.info (fun m ->
@@ -161,6 +158,8 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
         in
         if Cohttp.Request.is_keep_alive request && skip_body body then handle ()
   in
+  Eio.Switch.run @@ fun sw ->
+  Eio.Switch.on_release sw (fun () -> conn_closed (conn, id));
   handle ()
 
 let handle_connection t socket peer_address =
