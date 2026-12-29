@@ -1,24 +1,20 @@
 ## dev
 
-- cohttp-async: when a request body is invalid or cut, the server closes the
-  connection without calling `on_handler_error`. With `` `Raise ``, such a
-  request used to stop the program. The error is logged by the source
-  `cohttp.async.server`, as well as what the handler raises afterwards.
-  (#1246 @balat)
+- cohttp-async: an invalid or truncated request body reached `on_handler_error`,
+  which stops the program with `` `Raise ``. The server now logs the error and
+  closes the connection. (#1246 @balat)
 
-- cohttp-async: a request head larger than 16 KiB no longer raises
-  `Invalid_argument`, which reached `on_handler_error`. The heads that the
-  server cannot read are logged. (#1246 @balat)
+- cohttp-async: a request head larger than 16 KiB raised `Invalid_argument`. The
+  server now closes the connection. (#1246 @balat)
 
-- cohttp-async: the end of the input no longer closes the connection of an
-  `Expert` response. The end of the response could be lost. The IO function also
-  gets what was received with the request head, which could be lost too. With
-  https, `conduit-async` still closes the connection. (#1246 @balat)
+- cohttp-async: the end of the input closed the connection of an `Expert`
+  response, which could lose the end of the response. It now stays open, except
+  with https, and the IO function also gets the input that was received with the
+  request head. (#1246 @balat)
 
-- cohttp-async: what a handler has not read of the request body is skipped
-  before an `Expert` response, up to 256 KiB, as in cohttp-lwt: the IO function
-  finds an empty body. If a part of the body was still to be received, this used
-  to raise an exception, which reached `on_handler_error`. (#1246 @balat)
+- cohttp-async: an `Expert` response raised an exception if a part of the request
+  body was still to be received. The server now skips the body first, so a
+  handler has to read it before it returns. (#1246 @balat)
 
 ## v7.0.0 (2026-12-28)
 
