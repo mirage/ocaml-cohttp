@@ -1,3 +1,8 @@
+## dev
+
+- cohttp-server-lwt-unix: the trailers of a request body are limited to 16 KiB,
+  as in the other servers. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

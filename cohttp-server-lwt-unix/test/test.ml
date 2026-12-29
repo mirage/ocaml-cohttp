@@ -182,6 +182,9 @@ let test_fixed_body () =
 
 let test_invalid_chunked_body () =
   let smuggled = "GET /smuggled HTTP/1.1\r\nConnection: close\r\n\r\n" in
+  let large_trailers =
+    String.concat "" (List.init 3000 (fun _ -> "x: y\r\n"))
+  in
   Lwt_list.iter_s
     (fun body -> check_invalid_body (chunked_request body))
     [
@@ -194,6 +197,7 @@ let test_invalid_chunked_body () =
       "5\r\nhel";
       "5\r\nhello\r\n";
       "0\r\n";
+      "0\r\n" ^ large_trailers ^ "\r\n";
     ]
 
 let raw_tests () =

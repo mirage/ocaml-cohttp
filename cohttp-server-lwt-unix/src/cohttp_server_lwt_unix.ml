@@ -212,11 +212,17 @@ module Context = struct
           let* init = f { Body.Substring.base; pos = 0; len } init in
           read_chunk_data t ~f ~init (size - len)
 
-  let rec read_trailer t =
+  (* As in the other cohttp servers. *)
+  let max_trailers = 16 * 1024
+
+  let rec read_trailers ?(left = max_trailers) t =
     Input_channel.read_line_opt t.ic >>= function
     | None -> invalid_chunked_body "unexpected end of input"
     | Some "" -> Lwt.return_unit
-    | Some _ -> read_trailer t
+    | Some trailer ->
+        let left = left - String.length trailer - 2 in
+        if left < 0 then invalid_chunked_body "trailers too large"
+        else read_trailers ~left t
 
   (* RFC 9112 section 7.1. Fails if the body is malformed or truncated. *)
   let step_chunked :
@@ -233,7 +239,7 @@ module Context = struct
         | Error (Msg msg) -> invalid_chunked_body msg
         | Error Partial -> invalid_chunked_body "invalid chunk size"
         | Ok (0L, _) ->
-            let+ () = read_trailer t in
+            let+ () = read_trailers t in
             None
         | Ok (size, _) -> (
             let* init = read_chunk_data t ~f ~init (Int64.to_int size) in
