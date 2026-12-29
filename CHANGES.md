@@ -1,12 +1,10 @@
 ## dev
 
-- http, cohttp: a form feed is no longer removed around a field value, or around
-  the elements of `Transfer-Encoding`, `Content-Length` and `Expect` (RFC 9110,
-  section 5.6.3). `Transfer-Encoding: chunked` followed by a form feed used to be
-  read as chunked. A request with a control character other than HTAB in
-  `Transfer-Encoding` or `Content-Length` is now rejected. In a response,
-  `chunked` with a form feed is an unknown coding, and a `Content-Length` with a
-  form feed is invalid. (#1245 @balat)
+- http, cohttp: `Transfer-Encoding: chunked` followed by a form feed was read as
+  chunked, while a proxy may see another end of the body. Only spaces and tabs
+  are now removed around a field value, and a request with another control
+  character in `Transfer-Encoding` or `Content-Length` is rejected.
+  (#1245 @balat)
 
 ## v7.0.0 (2026-12-28)
 
