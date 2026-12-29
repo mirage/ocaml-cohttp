@@ -510,8 +510,9 @@ module Private : sig
     val parse_request :
       ?pos:int -> ?len:int -> string -> (Request.t * int, error) result
     (** Returns [Error (Msg _)] for conflicting framing, repeated or invalid
-        Content-Length, a transfer coding list that does not end in chunked, or
-        Content-Range without explicit framing. *)
+        Content-Length, a transfer coding list that does not end in chunked,
+        Transfer-Encoding in an HTTP/1.0 request, or Content-Range without
+        explicit framing. *)
 
     val parse_chunk_length :
       ?pos:int -> ?len:int -> string -> (int64 * int, error) result

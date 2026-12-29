@@ -198,6 +198,9 @@ let invalid_heads =
       "nocolon\r\n";
     ]
   @ [
+      (* With a valid body, or the server closes because of the body. *)
+      "POST /r HTTP/1.0\r\nConnection: keep-alive\r\n"
+      ^ "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
       "GET /r http/1.1\r\n\r\n";
       "GET /r HTTP/1.2\r\n\r\n";
       "GET /r HTTP/2.0\r\n\r\n";

@@ -1183,12 +1183,16 @@ module Parser = struct
 
   (* Validate the wire framing before a request reaches a body reader.
      Content-Range can describe a partial representation but cannot determine
-     the length of a request body (RFC 9112, section 6.3). *)
-  let check_request_framing headers =
+     the length of a request body (RFC 9112, section 6.3). Transfer-Encoding is
+     not defined in HTTP/1.0, so an older proxy may see a different end of the
+     body (section 6.1). *)
+  let check_request_framing version headers =
     match
       ( Header.get_multi headers "content-length",
         Header.get_multi_concat headers "transfer-encoding" )
     with
+    | _, Some _ when version = `HTTP_1_0 ->
+        raise_notrace (Msg "Transfer-Encoding in an HTTP/1.0 request")
     | _ :: _, Some _ ->
         raise_notrace (Msg "Both Transfer-Encoding and Content-Length")
     | _ :: _ :: _, None -> raise_notrace (Msg "Multiple Content-Length fields")
@@ -1208,7 +1212,7 @@ module Parser = struct
     let path = token source in
     let version = version source in
     let headers = headers source in
-    check_request_framing headers;
+    check_request_framing version headers;
     { Request.headers; meth; resource = path; version }
 
   type error = Partial | Msg of string

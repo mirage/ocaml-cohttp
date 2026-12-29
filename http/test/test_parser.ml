@@ -232,15 +232,15 @@ let reject_malformed_lines () =
     ]
 
 let request_framing () =
-  let check expect headers =
-    let request = "POST / HTTP/1.1\r\n" ^ headers ^ "\r\n\r\n" in
+  let check ?(version = "HTTP/1.1") expect headers =
+    let request = "POST / " ^ version ^ "\r\n" ^ headers ^ "\r\n\r\n" in
     let valid =
       match Parser.parse_request request with
       | Error (Parser.Msg _) -> false
       | Error Parser.Partial -> failwith "Unexpected partial parse"
       | Ok _ -> true
     in
-    [%test_result: bool] ~message:headers ~expect valid
+    [%test_result: bool] ~message:request ~expect valid
   in
   List.iter ~f:(check false)
     [
@@ -261,7 +261,11 @@ let request_framing () =
       "Content-Length: 0";
       "Content-Range: bytes 0-2/8\r\nContent-Length: 3";
       "Transfer-Encoding: gzip\r\nTransfer-Encoding: Chunked";
-    ]
+    ];
+  let check = check ~version:"HTTP/1.0" in
+  check false "Transfer-Encoding: chunked";
+  check false "Connection: keep-alive\r\nTransfer-Encoding: chunked";
+  check true "Connection: keep-alive\r\nContent-Length: 1"
 
 open Base_quickcheck
 
