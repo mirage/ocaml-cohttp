@@ -1,3 +1,10 @@
+## dev
+
+- cohttp-lwt: when a client leaves during a response, the server reads the rest
+  of the body, so that a stream can release its resources at its end. This no
+  longer blocks the rest of the program: a stream whose chunks are always ready
+  used to block it, forever if it never ends. (#1243 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

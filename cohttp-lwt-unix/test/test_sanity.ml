@@ -120,6 +120,61 @@ let unread_body () =
       Lwt.wakeup_later stopper ();
       server)
 
+(* When a client leaves during a response, the server reads the rest of the
+   body, which may release a resource, and serves the other clients meanwhile. *)
+let client_leaves () =
+  let chunk = String.make 0x10000 'a' in
+  (* Always ready. It ends, so that a server that serves no one meanwhile fails
+     the test and does not hang. *)
+  let left_to_read = ref 1_000_000 in
+  let stream =
+    Lwt_stream.from_direct (fun () ->
+        if !left_to_read <= 0 then None
+        else (
+          decr left_to_read;
+          Some chunk))
+  in
+  let socket = Lwt_unix.(socket PF_INET SOCK_STREAM 0) in
+  Lwt_unix.bind socket Unix.(ADDR_INET (inet_addr_loopback, 0)) >>= fun () ->
+  Lwt_unix.listen socket 8;
+  let address = Lwt_unix.getsockname socket in
+  let client_left, set_client_left = Lwt.wait () in
+  let conn_closed _ =
+    if Lwt.is_sleeping client_left then Lwt.wakeup_later set_client_left ()
+  in
+  let callback _ req _ =
+    let body =
+      if Http.Request.resource req = "/stream" then `Stream stream
+      else `String "other"
+    in
+    Server.respond ~status:`OK ~body ()
+  in
+  let stop, stopper = Lwt.wait () in
+  let server =
+    Server.create ~stop
+      ~mode:(`TCP (`Socket socket))
+      (Server.make ~conn_closed ~callback ())
+  in
+  let connect path =
+    Lwt_io.with_connection address (fun (ic, oc) ->
+        Lwt_io.fprintf oc "GET %s HTTP/1.1\r\nHost: x\r\n\r\n" path
+        >>= fun () ->
+        Lwt_io.flush oc >>= fun () -> Lwt_io.read_line ic >|= ignore)
+  in
+  Lwt.finalize
+    (fun () ->
+      Lwt_unix.with_timeout 10. (fun () ->
+          connect "/stream" >>= fun () ->
+          client_left >>= fun () ->
+          connect "/other" >>= fun () ->
+          assert_bool "the other client had to wait for the end of the stream"
+            (!left_to_read > 0);
+          left_to_read := 0;
+          Lwt_stream.closed stream))
+    (fun () ->
+      Lwt.wakeup_later stopper ();
+      server)
+
 let ts =
   Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
@@ -213,6 +268,7 @@ let ts =
         ("no leaks on requests", check_logs test_no_leak);
         ("expert response", check_logs expert_pipelined);
         ("unread request body", check_logs unread_body);
+        ("client leaves during a response", check_logs client_leaves);
       ])
 
 let _ = ts |> run_async_tests |> Lwt_main.run

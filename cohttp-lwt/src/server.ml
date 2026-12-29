@@ -125,6 +125,15 @@ module Make (IO : S.IO) = struct
             respond_error ~body:"Internal Server Error" () >|= fun rsp ->
             `Response rsp)
 
+  (* Reads what remains of a response body when the client left: some streams
+     release a resource at their end, such as the file of
+     [Cohttp_lwt_unix.Server.respond_file]. *)
+  let drop_unsent_body : Body.t -> unit Lwt.t = function
+    | #Cohttp.Body.t -> Lwt.return_unit
+    | `Stream stream ->
+        (* A stream that is always ready must not block the other promises. *)
+        Lwt_stream.iter_s (fun _ -> Lwt.pause ()) stream
+
   let handle_response ~keep_alive oc res body conn_closed handle_client =
     IO.catch (fun () ->
         Response.write ~flush:false
@@ -139,7 +148,7 @@ module Make (IO : S.IO) = struct
     | Error e ->
         Log.info (fun m -> m "IO error while writing body: %a" IO.pp_error e);
         conn_closed ();
-        Body.drain_body body
+        drop_unsent_body body
 
   let rec handle_client ic oc conn spec =
     Request.read ic >>= function
