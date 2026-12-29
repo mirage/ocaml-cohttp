@@ -4,14 +4,9 @@ module IO = Io.IO
 type body = Body.t
 type conn = IO.conn * Cohttp.Connection.t
 
-(* [keep_alive] tells whether [request], and its response once it is written,
+(* [keep_alive] tells whether the request, and its response once it is written,
    keep the connection alive. *)
-type writer = {
-  request : Http.Request.t;
-  oc : IO.oc;
-  mutable keep_alive : bool;
-}
-
+type writer = { oc : IO.oc; mutable keep_alive : bool }
 type response = writer -> unit
 
 type response_action =
@@ -20,7 +15,7 @@ type response_action =
 
 type t = {
   conn_closed : conn -> unit;
-  handler : conn -> writer -> body -> IO.ic -> unit;
+  handler : conn -> Http.Request.t -> body -> IO.ic -> writer -> unit;
 }
 
 let set_keep_alive writer response =
@@ -30,8 +25,8 @@ let make_response_action ?(conn_closed = fun _ -> ()) ~callback () =
   {
     conn_closed;
     handler =
-      (fun conn writer body ic ->
-        match callback conn writer.request body with
+      (fun conn request body ic writer ->
+        match callback conn request body with
         | `Expert (response, handler) ->
             set_keep_alive writer response;
             Io.Response.write_header response writer.oc;
@@ -50,7 +45,7 @@ let make ?(conn_closed = fun _ -> ()) ~callback () =
   {
     conn_closed;
     handler =
-      (fun conn writer body _ic -> callback conn writer.request body writer);
+      (fun conn request body _ic writer -> callback conn request body writer);
   }
 
 let read input =
@@ -162,10 +157,11 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
             (Http.Response.make ~status:`Continue ())
             output;
           Eio.Buf_write.flush output);
-        let keep_alive = Http.Request.is_keep_alive request in
-        let writer = { request; oc = output; keep_alive } in
+        let writer =
+          { oc = output; keep_alive = Http.Request.is_keep_alive request }
+        in
         let () =
-          try handler (conn, id) writer body input
+          try handler (conn, id) request body input writer
           with Eio.Io (Eio.Net.E (Connection_reset _), _) ->
             Logs.info (fun m ->
                 m "%a: connection reset" Eio.Net.Sockaddr.pp peer_address)
