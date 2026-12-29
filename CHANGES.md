@@ -1,29 +1,22 @@
 ## dev
 
-- cohttp-eio: `conn_closed` is called at the end of every connection. It used to
-  be skipped when the server closed the connection, or after an error.
-  (#1244 @balat)
+- http, cohttp-server-lwt-unix: only the last `Connection` field was read, and
+  only in lower case: `close` followed by `keep-alive` kept the connection open,
+  and `Keep-Alive` closed it. All the fields are now read as one list, in any
+  letter case, and `close` wins. (#1244 @balat)
 
-- cohttp-eio: the server closes the connection after a response with
-  `Connection: close`, or a 101, including `Expert` responses. It used to look
-  only at the request. (#1244 @balat)
+- http: `is_keep_alive` was `false` for HTTP/1.1 with only other options, such as
+  `TE` or `Upgrade`. It is now `true`, except for a 101 response. (#1244 @balat)
 
-- cohttp-lwt: after an `Expert` response, the server closes the connection if
-  the request or the response asks for it (`Connection: close`, or HTTP/1.0
-  without `keep-alive`), or if the response is a 101. It used to read the next
-  request. (#1244 @balat)
+- cohttp-lwt: the server read another request after every `Expert` response. It
+  now closes the connection after `Connection: close`, HTTP/1.0 without
+  `keep-alive`, or a 101. (#1244 @balat)
 
-- http, cohttp-server-lwt-unix: `Header.connection`, `Request.is_keep_alive` and
-  `Response.is_keep_alive` read all the `Connection` fields as one list, in any
-  letter case, and `close` wins. `Connection: close` followed by
-  `Connection: keep-alive` used to keep the connection open, and
-  `Connection: Keep-Alive`, with capitals, to close it.
-  `Header.get_connection_close` follows the same rules. (#1244 @balat)
+- cohttp-eio: the server kept the connection open after a response with
+  `Connection: close`, or a 101. It now closes it. (#1244 @balat)
 
-- http: with only other options, such as `TE` or `Upgrade`, `is_keep_alive` is
-  now `true` for HTTP/1.1. It is `false` for a 101 response. `Header.connection`
-  returns `` `Unknown `` only without `close` and `keep-alive` in the list:
-  `keep-alive, Upgrade` is now `` `Keep_alive ``. (#1244 @balat)
+- cohttp-eio: `conn_closed` was only called when the client closed the
+  connection. It is now called at the end of every connection. (#1244 @balat)
 
 ## v7.0.0 (2026-12-28)
 
