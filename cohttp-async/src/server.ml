@@ -22,22 +22,39 @@ let close t = Tcp.Server.close t.server
 let close_finished t = Tcp.Server.close_finished t.server
 let is_closed t = Tcp.Server.is_closed t.server
 let listening_on t = Tcp.Server.listening_on t.server
+let src = Logs.Src.create "cohttp.async.server" ~doc:"Cohttp Async server"
 
-let read_body req rd =
+module Log = (val Logs.src_log src : Logs.LOG)
+
+(* [failed] is filled if the body is invalid or cut, or if the client is gone.
+   The pipe is then not closed, so that the handler does not take a cut body
+   for a whole one. *)
+let read_body ~failed req rd =
   match Http.Request.has_body req with
   (* TODO maybe attempt to read body *)
   | `No | `Unknown -> (`Empty, return true)
   | `Yes ->
       (* Create a Pipe for the body *)
       let reader = Io.Request.make_body_reader req rd in
+      let read_chunk reader =
+        try_with (fun () -> Io.Request.read_body_chunk reader) >>= function
+        | Ok chunk -> return chunk
+        | Error exn -> (
+            match Monitor.extract_exn exn with
+            | Failure reason ->
+                Log.info (fun m -> m "Invalid request body: %s" reason);
+                Ivar.fill_if_empty failed ();
+                Deferred.never ()
+            | _ -> raise exn)
+      in
       let pipe, finished =
         Body.Private.pipe_of_body_with_finished
-          ~max_skip:Cohttp.Request.Private.max_unread_body
-          Io.Request.read_body_chunk reader
+          ~max_skip:Cohttp.Request.Private.max_unread_body read_chunk reader
       in
       (`Pipe pipe, finished)
 
-let collect_errors writer ~f =
+(* [rest] gets the exceptions raised once the result is known. *)
+let collect_errors writer ~rest ~f =
   let monitor = Writer.monitor writer in
   (* don't propagate errors up, we handle them here *)
   Monitor.detach_and_get_error_stream monitor |> (ignore : exn Stream.t -> unit);
@@ -45,13 +62,24 @@ let collect_errors writer ~f =
     [
       choice (Monitor.get_next_error monitor) (fun e ->
           Error (Exn.Reraised ("Cohttp_async.Server.collect_errors", e)));
-      choice (try_with ~name:"Cohttp_async.Server.collect_errors" f) Fn.id;
+      choice
+        (try_with ~name:"Cohttp_async.Server.collect_errors" ~rest:(`Call rest)
+           f)
+        Fn.id;
     ]
 
 let reader_info = Info.of_string "Cohttp_async.Server.Expert: Create reader"
 
 let handle_client handle_request sock rd wr =
-  collect_errors wr ~f:(fun () ->
+  let body_failed = Ivar.create () in
+  let rest exn =
+    if Ivar.is_full body_failed then
+      (* The handler goes on, but its connection is closed. *)
+      Log.warn (fun m ->
+          m "Error after an invalid request body: %s" (Exn.to_string exn))
+    else raise exn
+  in
+  collect_errors wr ~rest ~f:(fun () ->
       let rd = Input_channel.create rd in
       let rec loop rd wr sock handle_request =
         if Input_channel.is_closed rd then Deferred.unit
@@ -66,7 +94,9 @@ let handle_client handle_request sock rd wr =
                  >>= fun () -> Writer.flushed wr
                else Deferred.unit)
               >>= fun () ->
-              let req_body, req_body_read = read_body req rd in
+              let req_body, req_body_read =
+                read_body ~failed:body_failed req rd
+              in
               handle_request ~body:req_body sock req >>= function
               | `Expert (res, handler) ->
                   Io.Response.write_header res wr >>= fun () ->
@@ -114,7 +144,9 @@ let handle_client handle_request sock rd wr =
                   if keep_alive && finished then loop rd wr sock handle_request
                   else Deferred.unit)
       in
-      loop rd wr sock handle_request)
+      (* The end of an invalid body, and so the next request, is unknown. The
+         handler may wait for ever for the rest of the body. *)
+      Deferred.any [ Ivar.read body_failed; loop rd wr sock handle_request ])
   >>| Result.ok_exn
 
 let respond ?(headers = Http.Header.init ()) ?(body = `Empty) status :

@@ -1,3 +1,11 @@
+## dev
+
+- cohttp-async: when a request body is invalid or cut, the server closes the
+  connection without calling `on_handler_error`. With `` `Raise ``, such a
+  request used to stop the program. The error is logged by the source
+  `cohttp.async.server`, as well as what the handler raises afterwards.
+  (#1246 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

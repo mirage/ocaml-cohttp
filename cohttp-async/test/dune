@@ -26,3 +26,14 @@
  (package cohttp-async)
  (action
   (run ./test_client_reset.exe)))
+
+(executable
+ (name test_invalid_request)
+ (modules test_invalid_request)
+ (libraries async base cohttp-async core http unix))
+
+(rule
+ (alias runtest)
+ (package cohttp-async)
+ (action
+  (run ./test_invalid_request.exe)))

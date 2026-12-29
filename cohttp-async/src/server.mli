@@ -85,7 +85,7 @@ val create_expert :
   response_action Async_kernel.Deferred.t) ->
   ('address, 'listening_on) t Async_kernel.Deferred.t
 (** Build a HTTP server and expose the [IO.ic] and [IO.oc]s, based on the
-    [Tcp.Server] interface. *)
+    [Tcp.Server] interface. See {!create} for an invalid body. *)
 
 val create :
   ?max_connections:int ->
@@ -102,7 +102,14 @@ val create :
 (** Build a HTTP server, based on the [Tcp.Server] interface.
 
     Of the transfer codings, only [chunked] is removed from the request body:
-    see {!Http.Transfer} for requests that use others, such as [gzip]. *)
+    see {!Http.Transfer} for requests that use others, such as [gzip].
+
+    If a request body is invalid, or if the client leaves before its end, the
+    server closes the connection, and [on_handler_error] is not called. It does
+    not close the pipe of the body: a handler that waits for the rest is never
+    resumed, and so does not release what it holds. The error, and what the
+    handler raises afterwards, are logged by the source [cohttp.async.server].
+*)
 
 module Expert : sig
   val create :
@@ -115,7 +122,8 @@ module Expert : sig
       callback that works with user provided socket address,
       [Async_unix.Reader.t] and [Async_unix.Writer.t]. This can be useful if
       there is a need for more control over how the Reader and Writer get
-      created. *)
+      created. The caller closes them once the callback is resolved. After an
+      invalid request body, the handler may still run at this point. *)
 
   val create_with_response_action :
     (body:Body.t ->
