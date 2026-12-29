@@ -7,19 +7,27 @@ open Base
 open Async
 
 (* /ignore and /endless answer without reading the body, /echo while it reads it,
-   and other requests after it. *)
+   and other requests after it. /expert reads the rest of the input. *)
 let handler ~body _ request =
+  let respond response = response >>| fun response -> `Response response in
   match Http.Request.resource request with
-  | "/ignore" -> Cohttp_async.Server.respond_string "ignored"
+  | "/ignore" -> respond (Cohttp_async.Server.respond_string "ignored")
   | "/endless" ->
       let next () =
         Scheduler.yield () >>| fun () -> Some (String.make 100_000 'x', ())
       in
-      Cohttp_async.Server.respond_with_pipe (Pipe.unfold ~init:() ~f:next)
-  | "/echo" -> Cohttp_async.Server.respond ~body `OK
+      respond
+        (Cohttp_async.Server.respond_with_pipe (Pipe.unfold ~init:() ~f:next))
+  | "/expert" ->
+      let write reader writer =
+        Reader.contents reader >>| fun input ->
+        Writer.write writer ("expert " ^ input)
+      in
+      return (`Expert (Http.Response.make (), write))
+  | "/echo" -> respond (Cohttp_async.Server.respond ~body `OK)
   | _ ->
       Cohttp_async.Body.to_string body >>= fun body ->
-      Cohttp_async.Server.respond_string ("read " ^ body)
+      respond (Cohttp_async.Server.respond_string ("read " ^ body))
 
 let connect port =
   let socket = Std_unix.socket PF_INET SOCK_STREAM 0 in
@@ -92,7 +100,8 @@ let create_closing ~on_handler_error handler =
     (fun address reader writer ->
       Monitor.protect
         (fun () ->
-          Cohttp_async.Server.Expert.create handler address reader writer)
+          Cohttp_async.Server.Expert.create_with_response_action handler address
+            reader writer)
         ~finally:(fun () -> Writer.close writer))
 
 let () =
@@ -114,7 +123,7 @@ let () =
   Thread_safe.block_on_async_exn (fun () ->
       let errors = ref [] in
       let on_handler_error = `Call (fun _ exn -> errors := exn :: !errors) in
-      Cohttp_async.Server.create ~on_handler_error
+      Cohttp_async.Server.create_expert ~on_handler_error
         Tcp.Where_to_listen.of_port_chosen_by_os handler
       >>= fun server ->
       create_closing ~on_handler_error handler >>= fun closing_server ->
@@ -164,6 +173,10 @@ let () =
             exchange,
             "GET / HTTP/1.1\r\nx: " ^ String.make 20_000 'y' ^ "\r\n\r\n",
             is_empty );
+          ( "input, expert",
+            exchange,
+            "GET /expert HTTP/1.1\r\n\r\ninput",
+            answers "expert input" );
           ("after the others", exchange, next, answers "read ");
         ]);
   List.iter (List.rev !failures) ~f:(fun failure ->

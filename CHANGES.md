@@ -10,6 +10,11 @@
   `Invalid_argument`, which reached `on_handler_error`. The heads that the
   server cannot read are logged. (#1246 @balat)
 
+- cohttp-async: the end of the input no longer closes the connection of an
+  `Expert` response. The end of the response could be lost. The IO function also
+  gets what was received with the request head, which could be lost too. With
+  https, `conduit-async` still closes the connection. (#1246 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
