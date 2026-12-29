@@ -16,6 +16,12 @@
 - cohttp-server-lwt-unix: with a slow client, the end of a response with
   `Connection: close` could be lost. (#1247 @balat)
 
+- cohttp-server-lwt-unix: the end of the input no longer closes the input
+  channel in the middle of a request. This closed the socket, so a handler could
+  not answer a request whose body was cut short. All the Unix errors on the
+  input end the connection, such as `ETIMEDOUT`, and not only `ECONNRESET`.
+  (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

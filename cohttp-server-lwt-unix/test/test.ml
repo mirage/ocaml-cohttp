@@ -401,6 +401,33 @@ let test_slow_client () =
   let+ () = connection in
   assert waits
 
+(* A client that ends its input in the middle of a request body can still get a
+   response. *)
+let test_cut_body () =
+  delete_raw_socket ();
+  let server = Cohttp_server_lwt_unix.create handler in
+  let* lwt_server =
+    Lwt_io.establish_server_with_client_address (Unix.ADDR_UNIX raw_fname)
+      (fun _ conn -> Cohttp_server_lwt_unix.handle_connection server conn)
+  in
+  let* output =
+    Lwt_unix.with_timeout 5. (fun () ->
+        raw_request "POST /caught HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc")
+  in
+  assert (contains output "/caught:caught");
+  Lwt_io.shutdown_server lwt_server
+
+(* The network fails while the server waits for a request. *)
+let test_read_error () =
+  let ic =
+    Lwt_io.make ~mode:Lwt_io.input (fun _ _ _ ->
+        Lwt.fail (Unix.Unix_error (Unix.ETIMEDOUT, "read", "")))
+  in
+  let oc = Lwt_io.of_bytes ~mode:Lwt_io.output (Lwt_bytes.create 100) in
+  let server = Cohttp_server_lwt_unix.create handler in
+  let+ () = Cohttp_server_lwt_unix.handle_connection server (ic, oc) in
+  assert (Lwt_io.is_closed ic)
+
 let raw_tests () =
   let* server = raw_server () in
   let* () = test_fixed_body () in
@@ -418,4 +445,6 @@ let () =
      let* () = client server in
      let* () = raw_tests () in
      let* () = test_handlers () in
-     test_slow_client ())
+     let* () = test_slow_client () in
+     let* () = test_cut_body () in
+     test_read_error ())

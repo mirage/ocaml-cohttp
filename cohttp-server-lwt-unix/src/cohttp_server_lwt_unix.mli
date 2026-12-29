@@ -119,7 +119,7 @@ val create : ?on_exn:(exn -> unit) -> (Context.t -> unit Lwt.t) -> t
 val handle_connection :
   t -> Lwt_io.input_channel * Lwt_io.output_channel -> unit Lwt.t
 (** [handle_connection t (i, o)] will handle all HTTP requests incoming from [i]
-    and write them to [o].
+    and write them to [o]. The caller has to close [i] and [o].
 
     This function should be used with
     [Lwt_io.establish_server_with_client_address] to setup a running HTTP

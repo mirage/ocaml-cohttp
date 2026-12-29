@@ -127,16 +127,12 @@ module Input_channel = struct
                       da.da_ptr <- da.da_ptr + read_len;
                       Lwt.return (`Ok read_len)))
               (function
-                | Unix.Unix_error (ECONNRESET, _, _) | Lwt_io.Channel_closed _
-                  ->
-                    let* () = Lwt_io.close ic in
-                    Lwt.return `Eof
+                | Unix.Unix_error _ | Lwt_io.Channel_closed _ -> Lwt.return `Eof
                 | exn -> raise exn)
             >>= function
-            | `Eof ->
-                let* () = Lwt_io.close ic in
-                Lwt.return `Eof
-            | `Ok n -> Lwt.return (`Ok n)
+            (* [ic] stays open: closing it would close the socket, while the
+               client may still read the response. *)
+            | (`Eof | `Ok _) as result -> Lwt.return result
             | `Refill -> refill ic buf ~pos ~len
       end)
 
@@ -464,12 +460,13 @@ let handle_request { callback; on_exn } (context : Context.t) =
       | Some `Close | Some (`Unknown _) -> false
       | None -> Http.Response.version response = `HTTP_1_1)
 
-let handle_connection t (ic, oc) =
+let handle_connection t (input, oc) =
   let rec loop ic =
     read_request ic >>= function
-    | `Error _ | `Eof -> Lwt.return_unit
+    | `Eof -> Lwt_io.close input
+    | `Error _ -> Lwt.return_unit
     | `Ok request ->
         let* continue = handle_request t (Context.create request ic oc) in
         if continue then loop ic else Lwt.return_unit
   in
-  loop (Input_channel.create ic)
+  loop (Input_channel.create input)
