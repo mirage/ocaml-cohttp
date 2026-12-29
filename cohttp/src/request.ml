@@ -244,7 +244,9 @@ module Private = struct
          (fun value ->
            List.exists
              (fun token ->
-               String.lowercase_ascii (String.trim token) = "100-continue")
+               String.lowercase_ascii
+                 (Http.Header.Private.trim_whitespace token)
+               = "100-continue")
              (String.split_on_char ',' value))
          (Http.Header.get_multi (Http.Request.headers req) "expect")
 

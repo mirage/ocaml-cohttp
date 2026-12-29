@@ -16,9 +16,11 @@
  *
   }}}*)
 
+let trim_whitespace = Http.Header.Private.trim_whitespace
+
 let split_header str =
   match Stringext.split ~max:2 ~on:':' str with
-  | [ x; y ] -> [ x; String.trim y ]
+  | [ x; y ] -> [ x; trim_whitespace y ]
   | x -> x
 
 (* The total size of the header lines, including each CRLF and the empty line.
@@ -34,7 +36,7 @@ module Make (IO : S.IO) = struct
     | Some (name, [ value ]) -> Header.add headers name value
     | Some (name, parts) ->
         Header.add headers name
-          (String.trim (String.concat " " (List.rev parts)))
+          (trim_whitespace (String.concat " " (List.rev parts)))
 
   let rec parse_headers ic remaining headers pending =
     read_line ic >>= function
@@ -53,7 +55,7 @@ module Make (IO : S.IO) = struct
           | None -> return (Error (headers, "Unexpected header continuation"))
           | Some (name, parts) ->
               parse_headers ic remaining headers
-                (Some (name, String.trim line :: parts))
+                (Some (name, trim_whitespace line :: parts))
         else
           let headers = add_field headers pending in
           match split_header line with

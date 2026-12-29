@@ -61,6 +61,24 @@ module Header = struct
           i' = len || byte_loop a b i' len
         in
         word_loop a b 0 len
+
+    (* As [String.trim], but form feeds are not whitespace in HTTP. CR and LF
+       still count as spaces, since [to_string] writes them as spaces. *)
+    let trim_whitespace s =
+      let is_whitespace = function
+        | ' ' | '\t' | '\r' | '\n' -> true
+        | _ -> false
+      in
+      let len = String.length s in
+      let rec first i =
+        if i < len && is_whitespace s.[i] then first (i + 1) else i
+      in
+      let start = first 0 in
+      let rec last i =
+        if i > start && is_whitespace s.[i - 1] then last (i - 1) else i
+      in
+      let stop = last len in
+      if start = 0 && stop = len then s else String.sub s start (stop - start)
   end
 
   let caseless_equal = Private.caseless_equal
@@ -347,7 +365,7 @@ module Header = struct
      list may contain empty elements. *)
   let transfer_codings te =
     String.split_on_char ',' (String.lowercase_ascii te)
-    |> List.rev_map String.trim
+    |> List.rev_map Private.trim_whitespace
     |> List.filter (fun c -> c <> "")
 
   (* The body is chunked when chunked is the final transfer coding. *)
@@ -1084,7 +1102,10 @@ module Parser = struct
       else if Source.index_rec source '\000' 0 pos <> -1 then
         raise_notrace (Msg "Invalid header value")
       else
-        let v = String.trim (Source.to_string source ~pos:0 ~len:pos) in
+        let v =
+          Header.Private.trim_whitespace
+            (Source.to_string source ~pos:0 ~len:pos)
+        in
         Source.advance_unsafe source pos;
         (key, v))
     else raise_notrace (Msg "Invalid Header Key")
@@ -1197,7 +1218,9 @@ module Parser = struct
           raise_notrace (Msg "Invalid Content-Length")
     | [], Some te -> (
         match Header.transfer_codings te with
-        | "chunked" :: rest when not (List.mem "chunked" rest) -> ()
+        | "chunked" :: rest
+          when is_field_value te && not (List.mem "chunked" rest) ->
+            ()
         | _ -> raise_notrace (Msg "Invalid Transfer-Encoding"))
     | [], None ->
         if Header.mem headers "content-range" then

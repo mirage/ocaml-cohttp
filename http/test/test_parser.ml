@@ -125,7 +125,13 @@ let parse_at_offset () =
 
 let trim_header_values () =
   List.iter
-    [ ("", ""); ("   ", ""); ("\t \t", ""); (" \tfoo\t bar \t", "foo\t bar") ]
+    [
+      ("", "");
+      ("   ", "");
+      ("\t \t", "");
+      (" \tfoo\t bar \t", "foo\t bar");
+      ("foo\012", "foo\012");
+    ]
     ~f:(fun (value, expected) ->
       let request = "GET / HTTP/1.1\r\nX:" ^ value ^ "\r\n\r\n" in
       let len = String.length request in
@@ -253,6 +259,11 @@ let request_framing () =
       "Content-Length: 99999999999999999999";
       "Transfer-Encoding: chunked, gzip";
       "Transfer-Encoding: chunked, chunked";
+      "Transfer-Encoding: chunked\012";
+      "Transfer-Encoding: \012chunked";
+      "Transfer-Encoding: gzip,\012chunked";
+      "Transfer-Encoding: chunked\012, chunked";
+      "Content-Length: 5\012";
       "Transfer-Encoding: Chunked\r\nTransfer-Encoding: gzip, chunked";
       "Content-Range: bytes 0-2/8";
     ];
@@ -261,6 +272,7 @@ let request_framing () =
       "Content-Length: 0";
       "Content-Range: bytes 0-2/8\r\nContent-Length: 3";
       "Transfer-Encoding: gzip\r\nTransfer-Encoding: Chunked";
+      "Transfer-Encoding: gzip,\tchunked\t";
     ]
 
 open Base_quickcheck

@@ -1,3 +1,11 @@
+## dev
+
+- http, cohttp: `Transfer-Encoding: chunked` followed by a form feed was read as
+  chunked, while a proxy may see another end of the body. Only spaces and tabs
+  are now removed around a field value, and a request with another control
+  character in `Transfer-Encoding` or `Content-Length` is rejected.
+  (#1245 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
