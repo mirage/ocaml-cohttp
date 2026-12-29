@@ -111,7 +111,10 @@ module Make (IO : S.IO) = struct
     | Transfer.Chunked, _ -> Some (Header.remove headers "content-length")
     | _, None -> Some headers
     | _, Some value -> (
-        let lengths = List.map String.trim (String.split_on_char ',' value) in
+        let lengths =
+          List.map Http.Header.Private.trim_whitespace
+            (String.split_on_char ',' value)
+        in
         match List.sort_uniq String.compare lengths with
         | [ length ] ->
             let headers =

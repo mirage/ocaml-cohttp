@@ -228,6 +228,17 @@ let response_framing () =
   check invalid "Content-Length: 4\r\nContent-Length: 2";
   check invalid "Content-Length: 4, 2";
   check invalid "Content-Length: +4";
+  check invalid "Content-Length: 4\012";
+  check invalid "Content-Length: 4,\0124";
+  (* A form feed is not whitespace: this coding is not chunked. *)
+  let unknown = Ok ("unknown", []) in
+  check four "Transfer-Encoding: chunked\012\r\nContent-Length: 4";
+  check unknown "Transfer-Encoding: chunked\012";
+  check unknown "Transfer-Encoding:\r\n \012chunked";
+  check unknown "Transfer-Encoding: gzip,\r\n chunked\012";
+  (* These are written as spaces, so they are read as spaces too. *)
+  check (Ok ("chunked", [])) "Transfer-Encoding: chunked\r";
+  check four "Content-Length: 4\r";
   check invalid "Content-Length:";
   check (Ok ("chunked", [])) "Content-Length: 4\r\nTransfer-Encoding: chunked"
 

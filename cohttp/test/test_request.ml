@@ -576,6 +576,7 @@ let expect_continue () =
       (Cohttp.Request.Private.expects_continue req)
   in
   check `HTTP_1_1 "1" "100-Continue" true;
+  check `HTTP_1_1 "1" "100-continue\012" false;
   check `HTTP_1_0 "1" "100-continue" false;
   check `HTTP_1_1 "0" "100-continue" false;
   check `HTTP_1_1 "1" "other" false

@@ -189,6 +189,8 @@ let invalid_heads =
       "Content-Length: 99999999999999999999\r\n";
       "Transfer-Encoding: chunked, gzip\r\n";
       "Transfer-Encoding: xchunked\r\n";
+      "Transfer-Encoding: chunked\012\r\n";
+      "Content-Length: 3\012\r\n";
       "Transfer-Encoding : chunked\r\n";
       "Transfer-Encoding:\r\n chunked\r\n";
       "X-A: a\rb\r\n";

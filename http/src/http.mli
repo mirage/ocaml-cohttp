@@ -397,6 +397,11 @@ module Header : sig
     val caseless_equal : string -> string -> bool
     (** [caseless_equal a b] must be equivalent to
         [String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)]. *)
+
+    val trim_whitespace : string -> string
+    (** [trim_whitespace s] is [s] without its leading and trailing spaces and
+        tabs, the only whitespace allowed around a field value or a list element
+        (RFC 9110, section 5.6.3). CR and LF count as spaces (section 5.5). *)
   end
 end
 
@@ -510,8 +515,9 @@ module Private : sig
     val parse_request :
       ?pos:int -> ?len:int -> string -> (Request.t * int, error) result
     (** Returns [Error (Msg _)] for conflicting framing, repeated or invalid
-        Content-Length, a transfer coding list that does not end in chunked, or
-        Content-Range without explicit framing. *)
+        Content-Length, a transfer coding list that does not end in chunked or
+        that has a control character other than HTAB, or Content-Range without
+        explicit framing. *)
 
     val parse_chunk_length :
       ?pos:int -> ?len:int -> string -> (int64 * int, error) result
