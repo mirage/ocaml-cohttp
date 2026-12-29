@@ -33,6 +33,10 @@ let handler _conn request body =
       Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/post" -> Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/ignore" -> Cohttp_eio.Server.respond_string ~status:`OK ~body:"ignored" ()
+  | "/close" ->
+      Cohttp_eio.Server.respond_string
+        ~headers:(Http.Header.init_with "connection" "close")
+        ~status:`OK ~body:"closed" ()
   | "/headers" ->
       let field = String.make 8200 'a' in
       let headers = Http.Header.of_list [ ("a", field); ("b", field) ] in
@@ -46,9 +50,18 @@ let handler _conn request body =
         ()
   | _ -> Cohttp_eio.Server.respond_string ~status:`Not_found ~body:"" ()
 
+let expert status connection =
+  let headers = Http.Header.init_with "connection" connection in
+  `Expert
+    ( Http.Response.make ~status ~headers (),
+      fun _ oc -> Eio.Buf_write.string oc "expert" )
+
 let callback ((_, id) as conn) request body =
   last := Some id;
-  handler conn request body
+  match Http.Request.resource request with
+  | "/expert" -> expert `OK "close"
+  | "/upgrade" -> expert `Switching_protocols "upgrade"
+  | _ -> `Response (handler conn request body)
 
 let () =
   Eio_main.run @@ fun env ->
@@ -59,7 +72,9 @@ let () =
   in
   let addr = Eio.Net.listening_addr socket in
   let () =
-    let server = Cohttp_eio.Server.make ~conn_closed ~callback () in
+    let server =
+      Cohttp_eio.Server.make_response_action ~conn_closed ~callback ()
+    in
     Eio.Fiber.fork_daemon ~sw @@ fun () ->
     let () = Cohttp_eio.Server.run socket server ~on_error:raise in
     `Stop_daemon
@@ -165,7 +180,9 @@ let () =
       Eio.Fiber.yield ();
       closed := true
     in
-    let server = Cohttp_eio.Server.make ~conn_closed ~callback () in
+    let server =
+      Cohttp_eio.Server.make_response_action ~conn_closed ~callback ()
+    in
     Eio.Switch.run @@ fun sw ->
     let listening =
       Eio.Net.listen env#net ~sw ~backlog:1
@@ -335,6 +352,26 @@ let () =
        \r\n\
        root"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and response_close () =
+    (* The request that follows the response is not served. *)
+    let check path expected =
+      let socket = Eio.Net.connect ~sw env#net addr in
+      Eio.Flow.copy_string
+        ("GET "
+        ^ path
+        ^ " HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nconnection: close\r\n\r\n")
+        socket;
+      Alcotest.(check string)
+        path expected
+        (Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+             Eio.Flow.read_all socket));
+      check_conn_closed ()
+    in
+    check "/close"
+      "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 6\r\n\r\nclosed";
+    check "/expert" "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nexpert";
+    check "/upgrade"
+      "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\n\r\nexpert"
   and unread_body_limit socket =
     let limit = Cohttp.Request.Private.max_unread_body in
     let input = Eio.Buf_read.of_flow ~max_size:max_int socket in
@@ -501,6 +538,8 @@ let () =
           test_case "GET body framing" get_body_framing;
           test_case "unread request body" unread_request_body;
           test_case "unread request body limit" unread_body_limit;
+          Alcotest.test_case "connection closed by the response" `Quick
+            response_close;
           test_case "chunked request body" chunked_request_body;
           test_case "expect continue" expect_continue;
           test_case "request without length" request_without_length;

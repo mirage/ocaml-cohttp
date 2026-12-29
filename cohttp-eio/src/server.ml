@@ -3,7 +3,15 @@ module IO = Io.IO
 
 type body = Body.t
 type conn = IO.conn * Cohttp.Connection.t
-type writer = Http.Request.t * IO.oc
+
+(* [keep_alive] tells whether [request], and its response once it is written,
+   keep the connection alive. *)
+type writer = {
+  request : Http.Request.t;
+  oc : IO.oc;
+  mutable keep_alive : bool;
+}
+
 type response = writer -> unit
 
 type response_action =
@@ -12,19 +20,23 @@ type response_action =
 
 type t = {
   conn_closed : conn -> unit;
-  handler : conn -> Http.Request.t -> body -> IO.ic -> IO.oc -> unit;
+  handler : conn -> writer -> body -> IO.ic -> unit;
 }
+
+let set_keep_alive writer response =
+  writer.keep_alive <- writer.keep_alive && Http.Response.is_keep_alive response
 
 let make_response_action ?(conn_closed = fun _ -> ()) ~callback () =
   {
     conn_closed;
     handler =
-      (fun conn request body ic oc ->
-        match callback conn request body with
+      (fun conn writer body ic ->
+        match callback conn writer.request body with
         | `Expert (response, handler) ->
-            Io.Response.write_header response oc;
-            handler ic oc
-        | `Response fn -> fn (request, oc));
+            set_keep_alive writer response;
+            Io.Response.write_header response writer.oc;
+            handler ic writer.oc
+        | `Response fn -> fn writer);
   }
 
 let make_expert ?conn_closed ~callback () =
@@ -38,7 +50,7 @@ let make ?(conn_closed = fun _ -> ()) ~callback () =
   {
     conn_closed;
     handler =
-      (fun conn request body _ic oc -> callback conn request body (request, oc));
+      (fun conn writer body _ic -> callback conn writer.request body writer);
   }
 
 let read input =
@@ -98,18 +110,18 @@ let write output (response : Cohttp.Response.t) body =
   in
   Eio.Buf_write.flush output
 
-let respond ?encoding ?(headers = Cohttp.Header.init ()) ~status ~body ()
-    (request, oc) =
-  let keep_alive = Http.Request.is_keep_alive request in
+let respond ?encoding ?(headers = Cohttp.Header.init ()) ~status ~body () writer
+    =
   let headers =
     match Cohttp.Header.connection headers with
     | Some _ -> headers
     | None ->
         Http.Header.add headers "connection"
-          (if keep_alive then "keep-alive" else "close")
+          (if writer.keep_alive then "keep-alive" else "close")
   in
   let response = Cohttp.Response.make ?encoding ~headers ~status () in
-  write oc response body
+  set_keep_alive writer response;
+  write writer.oc response body
 
 let respond_string ?headers ~status ~body () =
   respond
@@ -150,13 +162,15 @@ let callback { conn_closed; handler } ((_, peer_address) as conn) input output =
             (Http.Response.make ~status:`Continue ())
             output;
           Eio.Buf_write.flush output);
+        let keep_alive = Http.Request.is_keep_alive request in
+        let writer = { request; oc = output; keep_alive } in
         let () =
-          try handler (conn, id) request body input output
+          try handler (conn, id) writer body input
           with Eio.Io (Eio.Net.E (Connection_reset _), _) ->
             Logs.info (fun m ->
                 m "%a: connection reset" Eio.Net.Sockaddr.pp peer_address)
         in
-        if Cohttp.Request.is_keep_alive request && skip_body body then handle ()
+        if writer.keep_alive && skip_body body then handle ()
   in
   Eio.Switch.run @@ fun sw ->
   Eio.Switch.on_release sw (fun () -> conn_closed (conn, id));

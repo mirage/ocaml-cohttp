@@ -4,6 +4,10 @@
   be skipped when the server closed the connection, or after an error.
   (#1244 @balat)
 
+- cohttp-eio: the server closes the connection after a response with
+  `Connection: close`, or a 101, including `Expert` responses. It used to look
+  only at the request. (#1244 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
