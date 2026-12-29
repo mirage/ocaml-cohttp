@@ -159,13 +159,14 @@ module Make (IO : S.IO) = struct
         let body = read_body ic req in
         handle_request spec.callback conn req body >>= fun response ->
         skip_body body >>= fun skipped ->
+        let is_keep_alive res =
+          skipped
+          && Http.Request.is_keep_alive req
+          && Http.Response.is_keep_alive res
+        in
         match response with
         | `Response (res, body) ->
-            let keep_alive =
-              skipped
-              && Http.Request.is_keep_alive req
-              && Http.Response.is_keep_alive res
-            in
+            let keep_alive = is_keep_alive res in
             let res =
               let headers =
                 Http.Header.add_unless_exists
@@ -181,7 +182,7 @@ module Make (IO : S.IO) = struct
         | `Expert (res, io_handler) ->
             Response.write_header res oc >>= fun () ->
             io_handler ic oc >>= fun () ->
-            if skipped then handle_client ic oc conn spec
+            if is_keep_alive res then handle_client ic oc conn spec
             else (
               spec.conn_closed conn;
               Lwt.return_unit))

@@ -15,9 +15,12 @@ module type S = sig
         expected to write the response body. The IO function has access to the
         underlying {!IO.ic} and {!IO.oc}, which allows writing a response body
         more efficiently, stream a response or to switch protocols entirely
-        (e.g. websockets). Processing of pipelined requests continue after the
-        [unit IO.t] is resolved. The connection can be closed by closing the
-        {!IO.ic}. *)
+        (e.g. websockets). After the [unit IO.t] is resolved, the next request
+        of the connection is processed, unless {!Http.Request.is_keep_alive} or
+        {!Http.Response.is_keep_alive} is [false], or too much of the request
+        body was left unread. To close the connection, give the response a
+        [Connection: close] header. Closing the {!IO.ic} is not enough: a
+        request that is already in the buffer is still served. *)
 
   type t
 
@@ -26,6 +29,9 @@ module type S = sig
     callback:(conn -> Http.Request.t -> body -> response_action IO.t) ->
     unit ->
     t
+  (** [make_response_action ?conn_closed ~callback ()] is a server that calls
+      [callback] for each request, and [conn_closed] when a connection ends,
+      whether the client or the server closes it, or after an error. *)
 
   val make_expert :
     ?conn_closed:(conn -> unit) ->

@@ -434,6 +434,26 @@ let large_header () =
   let h = H.add h v1 "foo" in
   aeso "x-large" (H.get h "x-large") (Some v1)
 
+let connection_tests () =
+  let check values expected =
+    let h = H.of_list (List.map (fun v -> ("Connection", v)) values) in
+    let name = String.concat " | " values in
+    aeb name true (H.connection h = expected);
+    aeb
+      ("get_connection_close: " ^ name)
+      (expected = Some `Close) (H.get_connection_close h)
+  in
+  check [] None;
+  check [ "close" ] (Some `Close);
+  check [ "Close" ] (Some `Close);
+  check [ "close"; "keep-alive" ] (Some `Close);
+  check [ "keep-alive, close" ] (Some `Close);
+  check [ "Keep-Alive" ] (Some `Keep_alive);
+  check [ "keep-alive, Upgrade" ] (Some `Keep_alive);
+  check [ "TE"; "x , keep-alive" ] (Some `Keep_alive);
+  check [ "" ] (Some (`Unknown ""));
+  check [ "TE"; "Upgrade" ] (Some (`Unknown "TE,Upgrade"))
+
 let tests =
   ( "Unitary Header tests",
     [
@@ -464,6 +484,7 @@ let tests =
       ("malformed content-range", `Quick, content_range_tests);
       ("content-length is 1*DIGIT", `Quick, content_length_tests);
       ("chunked transfer coding", `Quick, chunked_tests);
+      ("Header.connection", `Quick, connection_tests);
     ]
     @
     if Sys.word_size = 64 then [ ("large header", `Slow, large_header) ] else []

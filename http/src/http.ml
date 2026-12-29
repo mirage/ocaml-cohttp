@@ -340,19 +340,16 @@ module Header = struct
             | None -> None)
         | None -> None)
 
-  let get_connection_close headers =
-    match get headers "connection" with Some "close" -> true | _ -> false
-
-  (* The transfer codings, last one first. They are case-insensitive and the
+  (* The elements of a comma-separated list, in lower case, last one first. The
      list may contain empty elements. *)
-  let transfer_codings te =
-    String.split_on_char ',' (String.lowercase_ascii te)
+  let list_elements v =
+    String.split_on_char ',' (String.lowercase_ascii v)
     |> List.rev_map String.trim
     |> List.filter (fun c -> c <> "")
 
   (* The body is chunked when chunked is the final transfer coding. *)
   let is_chunked te =
-    match transfer_codings te with "chunked" :: _ -> true | _ -> false
+    match list_elements te with "chunked" :: _ -> true | _ -> false
 
   (* Parse the transfer-encoding and content-length headers to
    * determine how to decode a body *)
@@ -380,11 +377,15 @@ module Header = struct
     match get headers "location" with None -> None | Some u -> Some u
 
   let connection h =
-    match get h "connection" with
-    | Some v when v = "keep-alive" -> Some `Keep_alive
-    | Some v when v = "close" -> Some `Close
-    | Some x -> Some (`Unknown x)
-    | _ -> None
+    match get_multi_concat h "connection" with
+    | None -> None
+    | Some v ->
+        let options = list_elements v in
+        if List.mem "close" options then Some `Close
+        else if List.mem "keep-alive" options then Some `Keep_alive
+        else Some (`Unknown v)
+
+  let get_connection_close h = connection h = Some `Close
 end
 
 module Status = struct
@@ -769,8 +770,7 @@ let is_keep_alive version headers =
   match Header.connection headers with
   | Some `Close -> false
   | Some `Keep_alive -> true
-  | Some (`Unknown _) -> false
-  | None -> Version.compare version `HTTP_1_1 = 0
+  | Some (`Unknown _) | None -> Version.compare version `HTTP_1_1 = 0
 
 let pp_field field_name pp_v fmt v =
   Format.fprintf fmt "@[<1>%s:@ %a@]" field_name pp_v v
@@ -871,7 +871,10 @@ module Response = struct
   let headers t = t.headers
   let version t = t.version
   let status t = t.status
-  let is_keep_alive { version; headers; _ } = is_keep_alive version headers
+
+  let is_keep_alive { version; headers; status } =
+    (* After a 101, the connection switches to another protocol. *)
+    Status.to_int status <> 101 && is_keep_alive version headers
 
   let requires_content_length ?request_meth t =
     match (Status.to_int t.status, request_meth) with
@@ -1196,7 +1199,7 @@ module Parser = struct
         if Header.get_content_range headers = None then
           raise_notrace (Msg "Invalid Content-Length")
     | [], Some te -> (
-        match Header.transfer_codings te with
+        match Header.list_elements te with
         | "chunked" :: rest when not (List.mem "chunked" rest) -> ()
         | _ -> raise_notrace (Msg "Invalid Transfer-Encoding"))
     | [], None ->

@@ -7,6 +7,20 @@ let () =
 let big_body =
   String.concat "" (List.init 400 (fun i -> Printf.sprintf "%07d|" i))
 
+(* The connection of the last request, and those given to [conn_closed]. *)
+let last = ref None
+let closed = ref []
+let conn_closed (_, id) = closed := id :: !closed
+
+let check_conn_closed () =
+  let is_last id =
+    Option.fold !last ~none:false ~some:(fun last ->
+        Cohttp.Connection.compare id last = 0)
+  in
+  Alcotest.(check int)
+    "conn_closed" 1
+    (List.length (List.filter is_last !closed))
+
 let handler _conn request body =
   match Http.Request.resource request with
   | "/" -> Cohttp_eio.Server.respond_string ~status:`OK ~body:"root" ()
@@ -19,6 +33,10 @@ let handler _conn request body =
       Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/post" -> Cohttp_eio.Server.respond ~status:`OK ~body ()
   | "/ignore" -> Cohttp_eio.Server.respond_string ~status:`OK ~body:"ignored" ()
+  | "/close" ->
+      Cohttp_eio.Server.respond_string
+        ~headers:(Http.Header.init_with "connection" "close")
+        ~status:`OK ~body:"closed" ()
   | "/headers" ->
       let field = String.make 8200 'a' in
       let headers = Http.Header.of_list [ ("a", field); ("b", field) ] in
@@ -32,6 +50,19 @@ let handler _conn request body =
         ()
   | _ -> Cohttp_eio.Server.respond_string ~status:`Not_found ~body:"" ()
 
+let expert status connection =
+  let headers = Http.Header.init_with "connection" connection in
+  `Expert
+    ( Http.Response.make ~status ~headers (),
+      fun _ oc -> Eio.Buf_write.string oc "expert" )
+
+let callback ((_, id) as conn) request body =
+  last := Some id;
+  match Http.Request.resource request with
+  | "/expert" -> expert `OK "close"
+  | "/upgrade" -> expert `Switching_protocols "upgrade"
+  | _ -> `Response (handler conn request body)
+
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -41,7 +72,9 @@ let () =
   in
   let addr = Eio.Net.listening_addr socket in
   let () =
-    let server = Cohttp_eio.Server.make ~callback:handler () in
+    let server =
+      Cohttp_eio.Server.make_response_action ~conn_closed ~callback ()
+    in
     Eio.Fiber.fork_daemon ~sw @@ fun () ->
     let () = Cohttp_eio.Server.run socket server ~on_error:raise in
     `Stop_daemon
@@ -128,6 +161,44 @@ let () =
       "response"
       "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 4\r\n\r\nroot"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and server_closes () =
+    let check request =
+      let socket = Eio.Net.connect ~sw env#net addr in
+      Eio.Flow.copy_string request socket;
+      ignore
+        (Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+             Eio.Flow.read_all socket));
+      check_conn_closed ()
+    in
+    check "GET / HTTP/1.1\r\nconnection: close\r\n\r\n";
+    (* The second request is invalid. *)
+    check "GET / HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nx\r\n\r\n"
+  and server_stops () =
+    (* The server is cancelled while the connection is open. *)
+    let closed = ref false in
+    let conn_closed _ =
+      Eio.Fiber.yield ();
+      closed := true
+    in
+    let server =
+      Cohttp_eio.Server.make_response_action ~conn_closed ~callback ()
+    in
+    Eio.Switch.run @@ fun sw ->
+    let listening =
+      Eio.Net.listen env#net ~sw ~backlog:1
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let client =
+      Eio.Net.connect ~sw env#net (Eio.Net.listening_addr listening)
+    in
+    Eio.Fiber.first
+      (fun () ->
+        let socket, address = Eio.Net.accept ~sw listening in
+        Cohttp_eio.Server.handle_connection server socket address)
+      (fun () ->
+        Eio.Flow.copy_string "GET / HTTP/1.1\r\n\r\n" client;
+        Eio.Flow.read_exact client (Cstruct.create 1));
+    Alcotest.(check bool) "conn_closed" true !closed
   and request_limit socket =
     let prefix = "GET / HTTP/1.1\r\nx: " in
     Eio.Flow.copy_string
@@ -281,6 +352,26 @@ let () =
        \r\n\
        root"
       Eio.Buf_read.(of_flow ~max_size:max_int socket |> take_all)
+  and response_close () =
+    (* The request that follows the response is not served. *)
+    let check path expected =
+      let socket = Eio.Net.connect ~sw env#net addr in
+      Eio.Flow.copy_string
+        ("GET "
+        ^ path
+        ^ " HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\nconnection: close\r\n\r\n")
+        socket;
+      Alcotest.(check string)
+        path expected
+        (Eio.Time.with_timeout_exn env#clock 5. (fun () ->
+             Eio.Flow.read_all socket));
+      check_conn_closed ()
+    in
+    check "/close"
+      "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 6\r\n\r\nclosed";
+    check "/expert" "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\nexpert";
+    check "/upgrade"
+      "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\n\r\nexpert"
   and unread_body_limit socket =
     let limit = Cohttp.Request.Private.max_unread_body in
     let input = Eio.Buf_read.of_flow ~max_size:max_int socket in
@@ -433,6 +524,10 @@ let () =
           Alcotest.test_case "interim response limit" `Quick interim_limit;
           Alcotest.test_case "line endings" `Quick line_endings;
           test_case "root" root;
+          Alcotest.test_case "conn_closed when the server closes" `Quick
+            server_closes;
+          Alcotest.test_case "conn_closed when the server stops" `Quick
+            server_stops;
           test_case "request header limit" request_limit;
           test_case "response header limit" response_limit;
           test_case "body larger than header limit" large_body;
@@ -443,6 +538,8 @@ let () =
           test_case "GET body framing" get_body_framing;
           test_case "unread request body" unread_request_body;
           test_case "unread request body limit" unread_body_limit;
+          Alcotest.test_case "connection closed by the response" `Quick
+            response_close;
           test_case "chunked request body" chunked_request_body;
           test_case "expect continue" expect_continue;
           test_case "request without length" request_without_length;

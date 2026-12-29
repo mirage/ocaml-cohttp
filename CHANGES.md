@@ -1,3 +1,23 @@
+## dev
+
+- http, cohttp-server-lwt-unix: only the last `Connection` field was read, and
+  only in lower case: `close` followed by `keep-alive` kept the connection open,
+  and `Keep-Alive` closed it. All the fields are now read as one list, in any
+  letter case, and `close` wins. (#1244 @balat)
+
+- http: `is_keep_alive` was `false` for HTTP/1.1 with only other options, such as
+  `TE` or `Upgrade`. It is now `true`, except for a 101 response. (#1244 @balat)
+
+- cohttp-lwt: the server read another request after every `Expert` response. It
+  now closes the connection after `Connection: close`, HTTP/1.0 without
+  `keep-alive`, or a 101. (#1244 @balat)
+
+- cohttp-eio: the server kept the connection open after a response with
+  `Connection: close`, or a 101. It now closes it. (#1244 @balat)
+
+- cohttp-eio: `conn_closed` was only called when the client closed the
+  connection. It is now called at the end of every connection. (#1244 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
