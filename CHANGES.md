@@ -13,6 +13,18 @@
   without `keep-alive`), or if the response is a 101. It used to read the next
   request. (#1244 @balat)
 
+- http, cohttp-server-lwt-unix: `Header.connection`, `Request.is_keep_alive` and
+  `Response.is_keep_alive` read all the `Connection` fields as one list, in any
+  letter case, and `close` wins. `Connection: close` followed by
+  `Connection: keep-alive` used to keep the connection open, and
+  `Connection: Keep-Alive`, with capitals, to close it.
+  `Header.get_connection_close` follows the same rules. (#1244 @balat)
+
+- http: with only other options, such as `TE` or `Upgrade`, `is_keep_alive` is
+  now `true` for HTTP/1.1. It is `false` for a 101 response. `Header.connection`
+  returns `` `Unknown `` only without `close` and `keep-alive` in the list:
+  `keep-alive, Upgrade` is now `` `Keep_alive ``. (#1244 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

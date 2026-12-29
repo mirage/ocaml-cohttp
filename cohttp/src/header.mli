@@ -197,7 +197,9 @@ val clean_dup : t -> t
 
 val get_content_range : t -> Int64.t option
 val get_media_type : t -> string option
+
 val get_connection_close : t -> bool
+(** See {!Http.Header.get_connection_close}. *)
 
 val get_acceptable_media_ranges :
   t -> (Accept.media_range * Accept.p list) Accept.qlist
@@ -224,6 +226,7 @@ val prepend_user_agent : t -> string -> t
     "User-Agent" field (if any). *)
 
 val connection : t -> [ `Keep_alive | `Close | `Unknown of string ] option
+(** See {!Http.Header.connection}. *)
 
 val pp_hum : Format.formatter -> t -> unit
 (** Human-readable output, used by the toplevel printer *)

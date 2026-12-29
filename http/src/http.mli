@@ -379,7 +379,9 @@ module Header : sig
   *)
 
   val get_content_range : t -> Int64.t option
+
   val get_connection_close : t -> bool
+  (** [get_connection_close h] is [connection h = Some `Close]. *)
 
   val get_transfer_encoding : t -> Transfer.encoding
   (** [get_transfer_encoding h] checks the "content-length", "content-range" and
@@ -387,7 +389,15 @@ module Header : sig
       if nothing is found.*)
 
   val add_transfer_encoding : t -> Transfer.encoding -> t
+
   val connection : t -> [ `Keep_alive | `Close | `Unknown of string ] option
+  (** [connection h] reads the "connection" fields of [h] as one list of
+      options, in any letter case (RFC 9110, section 7.6.1). It is [Some `Close]
+      if "close" is one of them, even with "keep-alive", [Some `Keep_alive] if
+      "keep-alive" is one of them, and [Some (`Unknown v)] otherwise, where [v]
+      is the values of these fields joined with commas. It is [None] without
+      such a field. *)
+
   val get_location : t -> string option
 
   val pp_hum : Format.formatter -> t -> unit
@@ -416,7 +426,10 @@ module Request : sig
   val compare : t -> t -> int
 
   val is_keep_alive : t -> bool
-  (** Return true whether the connection should be reused *)
+  (** [is_keep_alive t] is whether the connection can be used again after [t]
+      (RFC 9112, section 9.3): [false] if {!Header.connection} is [Some `Close],
+      [true] if it is [Some `Keep_alive], and otherwise whether the version of
+      [t] is HTTP/1.1. *)
 
   val requires_content_length : t -> bool
   (** [requires_content_length t] is [true] if [t.meth] is one of
@@ -467,7 +480,9 @@ module Response : sig
   val compare : t -> t -> int
 
   val is_keep_alive : t -> bool
-  (** Return true whether the connection should be reused *)
+  (** [is_keep_alive t] follows the rule of {!Request.is_keep_alive}, and is
+      [false] for a 101 response, after which the connection switches to another
+      protocol. *)
 
   val requires_content_length : ?request_meth:Method.t -> t -> bool
   (** [requires_content_length ~request_meth t] is [true] if a combination of

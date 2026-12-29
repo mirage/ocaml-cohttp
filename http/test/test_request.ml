@@ -72,6 +72,33 @@ let content_length_tests =
       ("None : Method", `Quick, method_);
     ] )
 
+let is_keep_alive_tests =
+  let case name ?(version = `HTTP_1_1) connection expected =
+    ( name,
+      `Quick,
+      fun () ->
+        let headers =
+          Header.of_list (List.map (fun v -> ("Connection", v)) connection)
+        in
+        let request = Request.make ~version ~headers "/" in
+        aeb name expected (Request.is_keep_alive request) )
+  in
+  ( "is_keep_alive",
+    [
+      case "1.1" [] true;
+      case "1.0" ~version:`HTTP_1_0 [] false;
+      case "close" [ "close" ] false;
+      case "Close" [ "Close" ] false;
+      case "close in a list" [ "TE, close" ] false;
+      case "close, then keep-alive" [ "close"; "keep-alive" ] false;
+      case "keep-alive, then close" [ "keep-alive, close" ] false;
+      case "1.0, Keep-Alive" ~version:`HTTP_1_0 [ "Keep-Alive" ] true;
+      case "1.0, keep-alive in a list" ~version:`HTTP_1_0
+        [ "TE"; "x , keep-alive" ] true;
+      case "other option" [ "TE" ] true;
+      case "1.0, other option" ~version:`HTTP_1_0 [ "TE" ] false;
+    ] )
+
 let () =
   Alcotest.run "test_request"
-    [ requires_content_length_tests; content_length_tests ]
+    [ requires_content_length_tests; content_length_tests; is_keep_alive_tests ]

@@ -82,6 +82,29 @@ let body_allowed_tests =
         (`Code 250, true);
       ] )
 
+let is_keep_alive_tests =
+  let case name ?status connection expected =
+    ( name,
+      `Quick,
+      fun () ->
+        let headers = Header.init_with "Connection" connection in
+        Response.make ?status ~headers ()
+        |> Response.is_keep_alive
+        |> aeb name expected )
+  in
+  ( "is_keep_alive",
+    [
+      case "close" "close" false;
+      case "keep-alive" "keep-alive" true;
+      case "switching protocols" ~status:`Switching_protocols
+        "keep-alive, Upgrade" false;
+    ] )
+
 let () =
   Alcotest.run "test_response"
-    [ requires_content_length_tests; content_length_tests; body_allowed_tests ]
+    [
+      requires_content_length_tests;
+      content_length_tests;
+      body_allowed_tests;
+      is_keep_alive_tests;
+    ]

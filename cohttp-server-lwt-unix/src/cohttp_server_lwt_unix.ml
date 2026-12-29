@@ -367,11 +367,7 @@ let handle_connection { callback; on_exn } (ic, oc) =
             let* response = context.response_sent in
             let keep_alive =
               Http.Request.is_keep_alive req
-              &&
-              match Http.Header.connection (Http.Response.headers response) with
-              | Some `Keep_alive -> true
-              | Some `Close | Some (`Unknown _) -> false
-              | None -> Http.Response.version response = `HTTP_1_1
+              && Http.Response.is_keep_alive response
             in
             if keep_alive then loop callback ic oc else Lwt.return_unit)
           (fun _ -> Lwt.return_unit)
