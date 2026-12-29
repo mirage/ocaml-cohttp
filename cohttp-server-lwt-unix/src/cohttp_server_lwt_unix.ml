@@ -166,6 +166,9 @@ module Input_channel = struct
 end
 
 module Context = struct
+  (* [Answering] stays once the response is sent. *)
+  type response = Unanswered | Answering | Not_sent of exn
+
   type t = {
     request : Http.Request.t;
     ic : Input_channel.t;
@@ -175,8 +178,10 @@ module Context = struct
     (* Whether the end of the body was reached, once this is known. *)
     body_read : bool Lwt.t;
     body_read_u : bool Lwt.u;
-    response_sent : Http.Response.t Lwt.t;
-    response_send : Http.Response.t Lwt.u;
+    mutable response : response;
+    (* The response, or [None] if it could not be sent. *)
+    response_sent : Http.Response.t option Lwt.t;
+    response_send : Http.Response.t option Lwt.u;
   }
 
   let request t = t.request
@@ -198,6 +203,7 @@ module Context = struct
       body_claimed = false;
       body_read;
       body_read_u;
+      response = Unanswered;
       response_sent;
       response_send;
     }
@@ -331,7 +337,7 @@ module Context = struct
         | Failure _ | Unread_body_too_large -> Lwt.return_unit
         | exn -> Lwt.fail exn)
 
-  let respond t (response : Http.Response.t) (body : Body.t) =
+  let write_response t (response : Http.Response.t) (body : Body.t) =
     let headers =
       let encoding =
         match (Body.encoding body : Body.Encoding.t) with
@@ -340,16 +346,31 @@ module Context = struct
       in
       Http.Header.add_transfer_encoding response.headers encoding
     in
-    let* () =
-      let* () = Lwt_io.write t.oc (Http.Version.to_string response.version) in
-      let* () = Lwt_io.write_char t.oc ' ' in
-      let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
-      let* () = Lwt_io.write t.oc "\r\n" in
-      let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
-      Body.write body t.oc
-    in
-    Lwt.wakeup_later t.response_send response;
-    Lwt_io.flush t.oc
+    let* () = Lwt_io.write t.oc (Http.Version.to_string response.version) in
+    let* () = Lwt_io.write_char t.oc ' ' in
+    let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
+    let* () = Lwt_io.write t.oc "\r\n" in
+    let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
+    Body.write body t.oc
+
+  let respond t response body =
+    match t.response with
+    | Not_sent exn ->
+        (* A part of the first response may be written already. *)
+        Lwt.fail exn
+    | Answering ->
+        Lwt.fail (Invalid_argument "The request has already been answered")
+    | Unanswered ->
+        t.response <- Answering;
+        Lwt.try_bind
+          (fun () -> write_response t response body)
+          (fun () ->
+            Lwt.wakeup_later t.response_send (Some response);
+            Lwt_io.flush t.oc)
+          (fun exn ->
+            t.response <- Not_sent exn;
+            Lwt.wakeup_later t.response_send None;
+            Lwt.fail exn)
 end
 
 type on_exn = Hook | Callback of (exn -> unit)
@@ -385,6 +406,22 @@ let handle_exn on_exn exn =
   | Hook -> !Lwt.async_exception_hook exn
   | Callback f -> ( try f exn with exn -> !Lwt.async_exception_hook exn)
 
+(* The response of the handler, or [None] if there will be none. A handler can
+   answer after it has returned, unless the request body cannot be read: it has
+   probably given up. *)
+let wait_response (context : Context.t) handled =
+  let no_response =
+    let* gives_up =
+      handled >>= function
+      | `Failed -> Lwt.return_true
+      | `Returned -> context.body_read >|= not
+    in
+    match context.response with
+    | Unanswered when gives_up -> Lwt.return_none
+    | Unanswered | Answering | Not_sent _ -> context.response_sent
+  in
+  Lwt.choose [ context.response_sent; no_response ]
+
 (* Whether the end of the request body, which the next request follows, was
    reached. The handler can read the body until it is done, even after the
    response. *)
@@ -395,7 +432,7 @@ let wait_body (context : Context.t) handled =
       let* () =
         if context.body_claimed then Lwt.return_unit
         else
-          let* () = handled in
+          let* (_ : [ `Failed | `Returned ]) = handled in
           if context.body_claimed then Lwt.return_unit
           else Context.skip_body context
       in
@@ -407,16 +444,19 @@ let handle_request { callback; on_exn } (context : Context.t) =
   let handled =
     Lwt.no_cancel
       (Lwt.catch
-         (fun () -> callback context)
+         (fun () ->
+           let+ () = callback context in
+           `Returned)
          (fun exn ->
            handle_exn on_exn exn;
-           Lwt.return_unit))
+           Lwt.return `Failed))
   in
-  wait_body context handled >>= function
-  | false -> Lwt.return_false
-  | true -> (
-      let+ response = context.response_sent in
-      Http.Request.is_keep_alive context.request
+  wait_response context handled >>= function
+  | None -> Lwt.return_false
+  | Some response -> (
+      let+ body_read = wait_body context handled in
+      body_read
+      && Http.Request.is_keep_alive context.request
       &&
       match Http.Header.connection (Http.Response.headers response) with
       | Some `Keep_alive -> true

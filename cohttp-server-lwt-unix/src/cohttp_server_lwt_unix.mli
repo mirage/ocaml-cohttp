@@ -87,7 +87,11 @@ module Context : sig
 
   val respond : t -> Http.Response.t -> Body.t -> unit Lwt.t
   (** [respond t response body] respond to the request with [response] and
-      [body] *)
+      [body].
+
+      It fails if the client is gone, or if the stream of [body] fails. A part
+      of the response may be sent already, so there can be no other response,
+      and the connection ends. A second call always fails. *)
 end
 
 type t
@@ -105,7 +109,12 @@ val create : ?on_exn:(exn -> unit) -> (Context.t -> unit Lwt.t) -> t
     and the connection ends if it is larger than 256 KiB. Before a large
     response, [f] should read or discard the body, or do it at the same time as
     in the example above: some clients read the response only once they have
-    sent the whole body. *)
+    sent the whole body.
+
+    The connection also ends if [f] fails without a response. If [f] returns
+    without a response, the connection waits for {!Context.respond}, which can
+    be called later, unless the request body cannot be read. The caller of
+    {!Context.respond} then handles its failures. *)
 
 val handle_connection :
   t -> Lwt_io.input_channel * Lwt_io.output_channel -> unit Lwt.t

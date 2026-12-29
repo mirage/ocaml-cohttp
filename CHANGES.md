@@ -8,6 +8,11 @@
   for a request without a body. An unread body is skipped, up to 256 KiB as in
   the other servers. (#1247 @balat)
 
+- cohttp-server-lwt-unix: the connection ends when the handler fails without a
+  response, or when the response cannot be sent. It used to stay open for ever.
+  A second call to `Context.respond` fails. If the request body is invalid, the
+  handler can still answer before the connection ends. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

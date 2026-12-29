@@ -83,6 +83,26 @@ let header_larger_than_buffer () =
   let+ () = Cohttp_server_lwt_unix.handle_connection http_server (ic, oc) in
   ignore (Unix.alarm 0)
 
+(* Cancelling the connection does not cancel the handler. *)
+let test_cancel () =
+  let started, start = Lwt.wait () in
+  let task, finish = Lwt.task () in
+  let ended = ref false in
+  let server =
+    Cohttp_server_lwt_unix.create (fun _ ->
+        Lwt.wakeup_later start ();
+        let+ () = task in
+        ended := true)
+  in
+  let input = Lwt_bytes.of_string "GET / HTTP/1.1\r\n\r\n" in
+  let ic = Lwt_io.of_bytes ~mode:Lwt_io.input input in
+  let oc = Lwt_io.of_bytes ~mode:Lwt_io.output (Lwt_bytes.create 100) in
+  let connection = Cohttp_server_lwt_unix.handle_connection server (ic, oc) in
+  let+ () = started in
+  Lwt.cancel connection;
+  Lwt.wakeup finish ();
+  assert !ended
+
 (* Request bodies are sent as raw bytes, so that malformed bodies and
    bytes following them reach the server unchanged. *)
 
@@ -200,6 +220,8 @@ let test_invalid_chunked_body () =
       "0\r\n" ^ large_trailers ^ "\r\n";
     ]
 
+exception Handler_failure
+
 (* The path of a request says what its handler does. *)
 let handler ctx =
   let module Context = Cohttp_server_lwt_unix.Context in
@@ -215,6 +237,19 @@ let handler ctx =
     let* body = Context.read_body ctx in
     respond_string body
   in
+  let chunk = { Body.Substring.base = "chunk"; pos = 0; len = 5 } in
+  (* A response of one chunk, and then [next]. *)
+  let respond_stream next =
+    let started = ref false in
+    respond
+      (Body.stream (fun () ->
+           if !started then next ()
+           else (
+             started := true;
+             Lwt.return_some chunk)))
+  in
+  let fail () = Lwt.fail Handler_failure in
+  let ignore_failure f = Lwt.catch f (fun _ -> Lwt.return_unit) in
   match path with
   | "/unread" -> respond_string ""
   | "/late" ->
@@ -227,6 +262,35 @@ let handler ctx =
   | "/close" ->
       respond_string ""
         ~headers:(Http.Header.of_list [ ("connection", "close") ])
+  | "/caught" -> Lwt.catch read_and_respond (fun _ -> respond_string "caught")
+  | "/ignored" -> ignore_failure read_and_respond
+  | "/detached" ->
+      let+ () = ignore_failure read_and_respond in
+      Lwt.async (fun () ->
+          respond_stream (fun () ->
+              let+ () = Lwt.pause () in
+              None))
+  | "/fail" -> fail ()
+  | "/fail-after" ->
+      let* () = respond_string "" in
+      fail ()
+  | "/fail-stream" -> respond_stream fail
+  | "/ignore-stream" -> ignore_failure (fun () -> respond_stream fail)
+  | "/second-answer" ->
+      Lwt.catch
+        (fun () -> respond_stream fail)
+        (fun _ -> respond_string "second")
+  | "/answered-twice" ->
+      let* () = respond_string "first" in
+      respond_string "second"
+  | "/answered-later" ->
+      Lwt.async (fun () ->
+          let* () = Lwt.pause () in
+          respond_string "");
+      Lwt.return_unit
+  | "/timeout" ->
+      let timeout = Lwt.pause () in
+      Lwt.pick [ respond_stream (fun () -> fst (Lwt.task ())); timeout ]
   | _ -> read_and_respond ()
 
 (* The result of [f], and the exceptions that go to
@@ -277,6 +341,9 @@ let test_handlers () =
       not
         (contains output answered
         && contains output "/next:" = next
+        (* Without an answer, a chunked response has no end. *)
+        && (answered <> "" || not (contains output "\r\n0\r\n\r\n"))
+        && (not (contains output ":second"))
         && actual_errors = errors)
     then (
       Printf.eprintf "request: %S\nresponse: %S\nerrors: %s\n%!"
@@ -286,6 +353,7 @@ let test_handlers () =
       exit 1)
   in
   let goes_on = true and closed = false in
+  let failed = [ Handler_failure ] in
   let body length = String.make length 'x' in
   Lwt_list.iter_s check
     [
@@ -297,6 +365,20 @@ let test_handlers () =
       (post "/late", "/late:a b", goes_on, []);
       (post "/after", "/after:", goes_on, []);
       (post "/close", "/close:", closed, []);
+      (invalid "/caught", "/caught:caught", closed, []);
+      (invalid "/ignored", "", closed, []);
+      (invalid "/detached", "chunk\r\n0\r\n\r\n", closed, []);
+      (get "/fail", "", closed, failed);
+      (get "/fail-after", "/fail-after:", goes_on, failed);
+      (get "/fail-stream", "", closed, failed);
+      (get "/ignore-stream", "", closed, []);
+      (get "/second-answer", "", closed, failed);
+      ( get "/answered-twice",
+        "/answered-twice:first",
+        goes_on,
+        [ Invalid_argument "The request has already been answered" ] );
+      (get "/answered-later", "/answered-later:", goes_on, []);
+      (get "/timeout", "", closed, []);
     ]
 
 let raw_tests () =
@@ -311,6 +393,7 @@ let () =
   at_exit delete_raw_socket;
   Lwt_main.run
     (let* () = header_larger_than_buffer () in
+     let* () = test_cancel () in
      let* server = server () in
      let* () = client server in
      let* () = raw_tests () in
