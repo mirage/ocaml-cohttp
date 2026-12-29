@@ -30,9 +30,12 @@ type response_action =
       expected to write the response body. The IO function has access to the
       underlying {!Async_unix.Reader.t} and {!Async_unix.Writer.t}, which allows
       writing a response body more efficiently, stream a response or to switch
-      protocols entirely (e.g. websockets). Processing of pipelined requests
-      continue after the [unit Async_kernel.Deferred.t] is resolved. The
-      connection can be closed by closing the {!Async_unix.Reader.t}. *)
+      protocols entirely (e.g. websockets). What the handler has not read of the
+      request body is skipped before the response, up to 256 KiB. If more is
+      left, the {!Async_unix.Reader.t} starts with it. The handler has to read
+      the {!Body.t} before it returns: it is empty afterwards. The IO function
+      has to close the {!Async_unix.Reader.t}. The connection is closed once the
+      [unit Async_kernel.Deferred.t] is resolved. *)
 
 val respond : response respond_t
 

@@ -100,8 +100,18 @@ let handle_client handle_request sock rd wr =
               let req_body, req_body_read =
                 read_body ~failed:body_failed req rd
               in
+              (* Skip what the handler has not read of the body, and wait until
+                 the body reader is done with [rd]. *)
+              let skip_body () =
+                (match req_body with
+                | `Pipe pipe -> Pipe.close_read pipe
+                | `Empty -> ());
+                req_body_read
+              in
               handle_request ~body:req_body sock req >>= function
               | `Expert (res, handler) ->
+                  (* If the body is too large, [handler] gets the rest. *)
+                  skip_body () >>= fun (_ : bool) ->
                   Io.Response.write_header res wr >>= fun () ->
                   Input_channel.to_reader reader_info rd >>= fun reader ->
                   handler reader wr
@@ -138,12 +148,7 @@ let handle_client handle_request sock rd wr =
                     (Body.Private.write_body Io.Response.write_body res_body)
                     res wr
                   >>= fun () ->
-                  (* Skip what the handler has not read of the body, and wait
-                     until the body reader is done with [rd]. *)
-                  (match req_body with
-                  | `Pipe pipe -> Pipe.close_read pipe
-                  | `Empty -> ());
-                  req_body_read >>= fun finished ->
+                  skip_body () >>= fun finished ->
                   if keep_alive && finished then loop rd wr sock handle_request
                   else Deferred.unit)
       in

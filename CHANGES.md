@@ -15,6 +15,11 @@
   gets what was received with the request head, which could be lost too. With
   https, `conduit-async` still closes the connection. (#1246 @balat)
 
+- cohttp-async: what a handler has not read of the request body is skipped
+  before an `Expert` response, up to 256 KiB, as in cohttp-lwt: the IO function
+  finds an empty body. If a part of the body was still to be received, this used
+  to raise an exception, which reached `on_handler_error`. (#1246 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

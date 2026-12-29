@@ -7,7 +7,8 @@ open Base
 open Async
 
 (* /ignore and /endless answer without reading the body, /echo while it reads it,
-   and other requests after it. /expert reads the rest of the input. *)
+   and other requests after it. /expert reads the rest of the input,
+   but not the body. *)
 let handler ~body _ request =
   let respond response = response >>| fun response -> `Response response in
   match Http.Request.resource request with
@@ -40,8 +41,9 @@ let send socket s =
 
 type end_of_input = After_request | During_answer
 
-(* What the server answers to [request] until it closes the connection. *)
-let exchange_with end_of_input port request =
+(* What the server answers to [request], and to [late] a bit later, until it
+   closes the connection. *)
+let exchange_with ?late end_of_input port request =
   let buffer = Bytes.create 100_000 in
   let received = Buffer.create 1000 in
   let receive socket =
@@ -60,6 +62,9 @@ let exchange_with end_of_input port request =
       let socket = connect port in
       Std_unix.setsockopt_float socket SO_RCVTIMEO 5.;
       send socket request;
+      Option.iter late ~f:(fun late ->
+          Std_unix.sleepf 0.1;
+          send socket late);
       (match end_of_input with
       | After_request -> ()
       | During_answer ->
@@ -177,6 +182,11 @@ let () =
             exchange,
             "GET /expert HTTP/1.1\r\n\r\ninput",
             answers "expert input" );
+          ( "late body, expert",
+            exchange_with ~late:"abcinput" After_request,
+            post ~path:"/expert" "Content-Length: 3" "",
+            answers "\r\n\r\nexpert input" );
+          ("cut body, expert", exchange, cut ~path:"/expert" (), is_empty);
           ("after the others", exchange, next, answers "read ");
         ]);
   List.iter (List.rev !failures) ~f:(fun failure ->
