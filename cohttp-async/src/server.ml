@@ -85,7 +85,10 @@ let handle_client handle_request sock rd wr =
         if Input_channel.is_closed rd then Deferred.unit
         else
           Io.Request.read rd >>= function
-          | `Eof | `Invalid _ -> Deferred.unit
+          | `Eof -> Deferred.unit
+          | `Invalid reason ->
+              Log.info (fun m -> m "Invalid request: %s" reason);
+              Deferred.unit
           | `Ok req -> (
               (if Cohttp.Request.Private.expects_continue req then
                  Io.Response.write_header

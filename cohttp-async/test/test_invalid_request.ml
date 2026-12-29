@@ -160,6 +160,10 @@ let () =
           ("reset during the body", reset, cut (), is_empty);
           ("reset during the head", reset, "GET / HTTP/1.1\r\nHost:", is_empty);
           ("cut head", exchange, "GET / HTTP/1.1\r\nHost:", is_empty);
+          ( "large head",
+            exchange,
+            "GET / HTTP/1.1\r\nx: " ^ String.make 20_000 'y' ^ "\r\n\r\n",
+            is_empty );
           ("after the others", exchange, next, answers "read ");
         ]);
   List.iter (List.rev !failures) ~f:(fun failure ->

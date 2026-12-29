@@ -11,7 +11,10 @@ module Bytebuffer = struct
       (struct
         type src = Reader.t
 
-        let refill reader buf ~pos ~len = Reader.read reader ~pos ~len buf
+        (* [Reader.read] raises if [len] is 0, which means that the buffer is
+           full. The parser of a request head sees that nothing was added. *)
+        let refill reader buf ~pos ~len =
+          if len = 0 then return (`Ok 0) else Reader.read reader ~pos ~len buf
       end)
 end
 

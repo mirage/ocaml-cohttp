@@ -6,6 +6,10 @@
   `cohttp.async.server`, as well as what the handler raises afterwards.
   (#1246 @balat)
 
+- cohttp-async: a request head larger than 16 KiB no longer raises
+  `Invalid_argument`, which reached `on_handler_error`. The heads that the
+  server cannot read are logged. (#1246 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
