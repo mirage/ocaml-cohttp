@@ -1,5 +1,6 @@
 (test
  (name test)
+ (modules test)
  (package cohttp-server-lwt-unix)
  (libraries
   lwt.unix
@@ -9,3 +10,11 @@
   cohttp-lwt
   cohttp-lwt-unix
   cohttp-server-lwt-unix))
+
+(test
+ (name test_lost_client)
+ (modules test_lost_client)
+ (package cohttp-server-lwt-unix)
+ (enabled_if
+  (<> %{os_type} Win32))
+ (libraries lwt.unix lwt http unix cohttp-server-lwt-unix))

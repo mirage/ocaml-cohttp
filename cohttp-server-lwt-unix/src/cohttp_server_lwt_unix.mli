@@ -9,6 +9,9 @@
     - No dependency on conduit
     - No builtin logging
 
+    On Unix, as [Cohttp_lwt_unix], this module ignores the signal [Sys.sigpipe],
+    which ends the program by default when a client leaves during a response.
+
     An example server:
 
     {[

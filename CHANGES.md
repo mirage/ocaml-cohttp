@@ -22,6 +22,9 @@
   input end the connection, such as `ETIMEDOUT`, and not only `ECONNRESET`.
   (#1247 @balat)
 
+- cohttp-server-lwt-unix: `SIGPIPE` is ignored, as with cohttp-lwt-unix. A client
+  could stop the program by leaving during a response. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

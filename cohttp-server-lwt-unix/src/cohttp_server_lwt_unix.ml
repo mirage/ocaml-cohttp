@@ -17,6 +17,10 @@
 open Lwt.Syntax
 open Lwt.Infix
 
+(* As in Cohttp_lwt_unix: by default, writing to a client that is gone ends the
+   program. *)
+let () = if Sys.os_type <> "Win32" then Sys.(set_signal sigpipe Signal_ignore)
+
 module Body = struct
   module Substring = struct
     type t = { base : string; pos : int; len : int }
