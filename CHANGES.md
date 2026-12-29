@@ -1,3 +1,21 @@
+## dev
+
+- cohttp-async: an invalid or truncated request body reached `on_handler_error`,
+  which stops the program with `` `Raise ``. The server now logs the error and
+  closes the connection. (#1246 @balat)
+
+- cohttp-async: a request head larger than 16 KiB raised `Invalid_argument`. The
+  server now closes the connection. (#1246 @balat)
+
+- cohttp-async: the end of the input closed the connection of an `Expert`
+  response, which could lose the end of the response. It now stays open, except
+  with https, and the IO function also gets the input that was received with the
+  request head. (#1246 @balat)
+
+- cohttp-async: an `Expert` response raised an exception if a part of the request
+  body was still to be received. The server now skips the body first, so a
+  handler has to read it before it returns. (#1246 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

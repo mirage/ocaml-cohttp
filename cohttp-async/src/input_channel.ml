@@ -11,7 +11,10 @@ module Bytebuffer = struct
       (struct
         type src = Reader.t
 
-        let refill reader buf ~pos ~len = Reader.read reader ~pos ~len buf
+        (* [Reader.read] raises if [len] is 0, which means that the buffer is
+           full. The parser of a request head sees that nothing was added. *)
+        let refill reader buf ~pos ~len =
+          if len = 0 then return (`Ok 0) else Reader.read reader ~pos ~len buf
       end)
 end
 
@@ -38,24 +41,18 @@ let is_closed t = Reader.is_closed t.reader
 let close t = Reader.close t.reader
 let close_finished t = Reader.close_finished t.reader
 
-let transfer t writer =
-  let finished = Ivar.create () in
-  upon (Pipe.closed writer) (fun () -> Ivar.fill_if_empty finished ());
-  let rec loop () =
-    refill t >>> function
-    | `Eof -> Ivar.fill_if_empty finished ()
-    | `Ok ->
-        let payload =
-          with_input_buffer t ~f:(fun buf ~pos ~len ->
-              (String.sub buf ~pos ~len, len))
-        in
-        Pipe.write writer payload >>> fun () -> loop ()
+(* Starts with what is already buffered. *)
+let rec transfer t writer =
+  let payload =
+    with_input_buffer t ~f:(fun buf ~pos ~len ->
+        (String.sub buf ~pos ~len, len))
   in
-  loop ();
-  Ivar.read finished
+  Pipe.write_if_open writer payload >>= fun () ->
+  if Pipe.is_closed writer || is_closed t then return ()
+  else refill t >>= function `Eof -> return () | `Ok -> transfer t writer
 
+(* The reader of [ic] stays open at the end of the input: closing it would close
+   the socket, while the response may not be sent yet. *)
 let to_reader info ic =
-  let reader, writer = Pipe.create () in
-  ( transfer ic writer >>> fun () ->
-    close ic >>> fun () -> Pipe.close writer );
-  Reader.of_pipe info reader
+  Reader.of_pipe info
+    (Pipe.create_reader ~close_on_exception:true (transfer ic))
