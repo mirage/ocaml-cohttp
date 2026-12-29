@@ -74,15 +74,20 @@ module Body = struct
         let pos = pos + chunk.len in
         write_string_as_chunks oc s ~pos
 
+  (* The stream of a response failed, and not its connection. *)
+  exception Stream_failure of exn
+
+  let next f = Lwt.catch f (fun exn -> Lwt.fail (Stream_failure exn))
+
   let rec write_fixed_stream oc f =
-    f () >>= function
+    next f >>= function
     | None -> Lwt.return_unit
     | Some { Substring.base; pos; len } ->
         let* () = Lwt_io.write_from_string_exactly oc base pos len in
         write_fixed_stream oc f
 
   let rec write_chunks_stream oc f =
-    f () >>= function
+    next f >>= function
     | None -> write_last_chunk oc
     | Some chunk ->
         let* () = write_chunk oc chunk in
@@ -178,6 +183,7 @@ module Context = struct
     (* Whether the end of the body was reached, once this is known. *)
     body_read : bool Lwt.t;
     body_read_u : bool Lwt.u;
+    mutable client_failed : bool; (* It is gone, or its body is invalid. *)
     mutable response : response;
     (* The response, once it is flushed, or [None] if it could not be sent. *)
     response_sent : Http.Response.t option Lwt.t;
@@ -203,6 +209,7 @@ module Context = struct
       body_claimed = false;
       body_read;
       body_read_u;
+      client_failed = false;
       response = Unanswered;
       response_sent;
       response_send;
@@ -302,6 +309,7 @@ module Context = struct
             Lwt.wakeup_later t.body_read_u true;
             Lwt.return acc)
           (fun exn ->
+            (match exn with Failure _ -> t.client_failed <- true | _ -> ());
             Lwt.wakeup_later t.body_read_u false;
             Lwt.fail exn)
 
@@ -369,6 +377,14 @@ module Context = struct
             Lwt.wakeup_later t.response_send (Some response);
             Lwt.return_unit)
           (fun exn ->
+            let exn =
+              match exn with
+              | Body.Stream_failure exn -> exn
+              | Unix.Unix_error _ | Lwt_io.Channel_closed _ ->
+                  t.client_failed <- true;
+                  exn
+              | exn -> exn
+            in
             t.response <- Not_sent exn;
             Lwt.wakeup_later t.response_send None;
             Lwt.fail exn)
@@ -402,8 +418,11 @@ let rec read_request ?(buffered = -1) ic =
   | `Invalid msg -> Lwt.return (`Error msg)
 
 (* The failures of a handler. *)
-let handle_exn on_exn exn =
+let handle_exn on_exn (context : Context.t) exn =
   match on_exn with
+  | Hook when context.client_failed ->
+      (* A client must not stop the program, as the default hook does. *)
+      ()
   | Hook -> !Lwt.async_exception_hook exn
   | Callback f -> ( try f exn with exn -> !Lwt.async_exception_hook exn)
 
@@ -449,7 +468,7 @@ let handle_request { callback; on_exn } (context : Context.t) =
            let+ () = callback context in
            `Returned)
          (fun exn ->
-           handle_exn on_exn exn;
+           handle_exn on_exn context exn;
            Lwt.return `Failed))
   in
   wait_response context handled >>= function

@@ -104,9 +104,12 @@ val create : ?on_exn:(exn -> unit) -> (Context.t -> unit Lwt.t) -> t
 (** [create ?on_exn f] creates an HTTP server that will handle every incoming
     request with [f] concurrently.
 
-    [on_exn] will be called on exceptions not caught in [f] or raised by the
-    server itself. If [on_exn] isn't provided [Lwt.async_exception_hook] will be
-    used.
+    [on_exn] will be called on exceptions not caught in [f]. If [on_exn] isn't
+    provided [Lwt.async_exception_hook] will be used, unless the client is gone
+    or its request body is invalid: [f] often fails because of this, and the
+    default hook ends the program. A client that is gone is known by the Unix
+    errors of the channels: with channels that raise others, as with TLS, give
+    [on_exn].
 
     If [f] does not read the request body, the server skips it once [f] is done,
     and the connection ends if it is larger than 256 KiB. Before a large

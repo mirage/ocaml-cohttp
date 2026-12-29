@@ -35,6 +35,8 @@ let test server =
 
 let () =
   at_exit delete_socket;
+  (* The default hook would end the program. *)
+  Lwt_main.run (test (Cohttp_server_lwt_unix.create handler));
   let errors = ref [] in
   let on_exn exn = errors := exn :: !errors in
   Lwt_main.run (test (Cohttp_server_lwt_unix.create ~on_exn handler));

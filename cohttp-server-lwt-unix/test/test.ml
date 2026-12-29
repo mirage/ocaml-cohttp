@@ -270,6 +270,8 @@ let handler ctx =
           respond_stream (fun () ->
               let+ () = Lwt.pause () in
               None))
+  | "/read-twice" ->
+      Lwt.catch read_and_respond (fun _ -> Context.discard_body ctx)
   | "/fail" -> fail ()
   | "/fail-after" ->
       let* () = respond_string "" in
@@ -307,7 +309,7 @@ let with_hook f =
   (result, !errors)
 
 (* What [handler] answers to [input]. *)
-let converse input =
+let converse ?on_exn input =
   let ic = Lwt_io.of_bytes ~mode:Lwt_io.input (Lwt_bytes.of_string input) in
   let output = Buffer.create 100 in
   let oc =
@@ -316,7 +318,7 @@ let converse input =
           (Lwt_bytes.to_string (Lwt_bytes.proxy bytes pos len));
         Lwt.return len)
   in
-  let server = Cohttp_server_lwt_unix.create handler in
+  let server = Cohttp_server_lwt_unix.create ?on_exn handler in
   let+ () =
     Lwt_unix.with_timeout 5. (fun () ->
         Cohttp_server_lwt_unix.handle_connection server (ic, oc))
@@ -365,6 +367,9 @@ let test_handlers () =
       (post "/late", "/late:a b", goes_on, []);
       (post "/after", "/after:", goes_on, []);
       (post "/close", "/close:", closed, []);
+      (invalid "/read", "", closed, []);
+      (invalid "/late", "", closed, []);
+      (invalid "/read-twice", "", closed, []);
       (invalid "/caught", "/caught:caught", closed, []);
       (invalid "/ignored", "", closed, []);
       (invalid "/detached", "chunk\r\n0\r\n\r\n", closed, []);
@@ -380,6 +385,26 @@ let test_handlers () =
       (get "/answered-later", "/answered-later:", goes_on, []);
       (get "/timeout", "", closed, []);
     ]
+
+(* [on_exn] gets all the failures of a handler. What it raises goes to the
+   hook. *)
+let test_on_exn () =
+  let requests =
+    [ chunked_request ~path:"/read" "zz\r\n"; "GET /fail HTTP/1.1\r\n\r\n" ]
+  in
+  Lwt_list.iter_s
+    (fun request ->
+      let calls = ref 0 in
+      let on_exn (_ : exn) =
+        incr calls;
+        raise Exit
+      in
+      let+ (_ : string), errors =
+        with_hook (fun () -> converse ~on_exn request)
+      in
+      assert (!calls = 1);
+      assert (errors = [ Exit ]))
+    requests
 
 (* The connection ends once the response is written, even to a slow client: the
    caller then closes the socket. *)
@@ -445,6 +470,7 @@ let () =
      let* () = client server in
      let* () = raw_tests () in
      let* () = test_handlers () in
+     let* () = test_on_exn () in
      let* () = test_slow_client () in
      let* () = test_cut_body () in
      test_read_error ())

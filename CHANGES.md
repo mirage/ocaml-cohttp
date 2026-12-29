@@ -25,6 +25,12 @@
 - cohttp-server-lwt-unix: `SIGPIPE` is ignored, as with cohttp-lwt-unix. A client
   could stop the program by leaving during a response. (#1247 @balat)
 
+- cohttp-server-lwt-unix: without `on_exn`, a client could also stop the program
+  with an invalid request body, or by leaving during a response: the failure of
+  the handler went to `Lwt.async_exception_hook`, which ends the program by
+  default. The hook is no longer called in these cases. An `on_exn` function
+  still gets these exceptions. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
