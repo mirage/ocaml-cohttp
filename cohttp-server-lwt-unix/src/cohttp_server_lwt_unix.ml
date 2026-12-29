@@ -17,6 +17,15 @@
 open Lwt.Syntax
 open Lwt.Infix
 
+let src =
+  Logs.Src.create "cohttp.server.lwt.unix" ~doc:"Cohttp lightweight Lwt server"
+
+module Log = (val Logs.src_log src : Logs.LOG)
+
+(* As in Cohttp_lwt_unix: by default, writing to a client that is gone ends the
+   program. *)
+let () = if Sys.os_type <> "Win32" then Sys.(set_signal sigpipe Signal_ignore)
+
 module Body = struct
   module Substring = struct
     type t = { base : string; pos : int; len : int }
@@ -70,15 +79,20 @@ module Body = struct
         let pos = pos + chunk.len in
         write_string_as_chunks oc s ~pos
 
+  (* The stream of a response failed, and not its connection. *)
+  exception Stream_failure of exn
+
+  let next f = Lwt.catch f (fun exn -> Lwt.fail (Stream_failure exn))
+
   let rec write_fixed_stream oc f =
-    f () >>= function
+    next f >>= function
     | None -> Lwt.return_unit
     | Some { Substring.base; pos; len } ->
         let* () = Lwt_io.write_from_string_exactly oc base pos len in
         write_fixed_stream oc f
 
   let rec write_chunks_stream oc f =
-    f () >>= function
+    next f >>= function
     | None -> write_last_chunk oc
     | Some chunk ->
         let* () = write_chunk oc chunk in
@@ -127,16 +141,15 @@ module Input_channel = struct
                       da.da_ptr <- da.da_ptr + read_len;
                       Lwt.return (`Ok read_len)))
               (function
-                | Unix.Unix_error (ECONNRESET, _, _) | Lwt_io.Channel_closed _
-                  ->
-                    let* () = Lwt_io.close ic in
+                | (Unix.Unix_error _ | Lwt_io.Channel_closed _) as exn ->
+                    Log.info (fun m ->
+                        m "Cannot read the input: %s" (Printexc.to_string exn));
                     Lwt.return `Eof
                 | exn -> raise exn)
             >>= function
-            | `Eof ->
-                let* () = Lwt_io.close ic in
-                Lwt.return `Eof
-            | `Ok n -> Lwt.return (`Ok n)
+            (* [ic] stays open: closing it would close the socket, while the
+               client may still read the response. *)
+            | (`Eof | `Ok _) as result -> Lwt.return result
             | `Refill -> refill ic buf ~pos ~len
       end)
 
@@ -166,22 +179,49 @@ module Input_channel = struct
 end
 
 module Context = struct
-  type request_body = Unread | Reading of unit Lwt.t
+  (* [Answering] stays once the response is sent. *)
+  type response = Unanswered | Answering | Not_sent of exn
 
   type t = {
     request : Http.Request.t;
     ic : Input_channel.t;
     oc : Lwt_io.output_channel;
-    mutable request_body : request_body;
-    response_sent : Http.Response.t Lwt.t;
-    response_send : Http.Response.t Lwt.u;
+    body_encoding : Body.Encoding.t option; (* [None] without a body. *)
+    mutable body_claimed : bool; (* The body is being read, or was read. *)
+    (* Whether the end of the body was reached, once this is known. *)
+    body_read : bool Lwt.t;
+    body_read_u : bool Lwt.u;
+    mutable client_failed : bool; (* It is gone, or its body is invalid. *)
+    mutable response : response;
+    (* The response, once it is flushed, or [None] if it could not be sent. *)
+    response_sent : Http.Response.t option Lwt.t;
+    response_send : Http.Response.t option Lwt.u;
   }
 
   let request t = t.request
 
   let create request ic oc =
+    let body_encoding =
+      match Http.Header.get_transfer_encoding request.Http.Request.headers with
+      | Chunked -> Some Body.Encoding.Chunked
+      | Fixed 0L | Unknown -> None
+      | Fixed length -> Some (Fixed length)
+    in
+    let body_read, body_read_u = Lwt.wait () in
     let response_sent, response_send = Lwt.wait () in
-    { request; ic; oc; response_sent; response_send; request_body = Unread }
+    {
+      request;
+      ic;
+      oc;
+      body_encoding;
+      body_claimed = false;
+      body_read;
+      body_read_u;
+      client_failed = false;
+      response = Unanswered;
+      response_sent;
+      response_send;
+    }
 
   let rec step_fixed t ~(f : Body.Substring.t -> _ -> _ Lwt.t) ~init ~left :
       (_ * int64) option Lwt.t =
@@ -212,11 +252,17 @@ module Context = struct
           let* init = f { Body.Substring.base; pos = 0; len } init in
           read_chunk_data t ~f ~init (size - len)
 
-  let rec read_trailer t =
+  (* As in the other cohttp servers. *)
+  let max_trailers = 16 * 1024
+
+  let rec read_trailers ?(left = max_trailers) t =
     Input_channel.read_line_opt t.ic >>= function
     | None -> invalid_chunked_body "unexpected end of input"
     | Some "" -> Lwt.return_unit
-    | Some _ -> read_trailer t
+    | Some trailer ->
+        let left = left - String.length trailer - 2 in
+        if left < 0 then invalid_chunked_body "trailers too large"
+        else read_trailers ~left t
 
   (* RFC 9112 section 7.1. Fails if the body is malformed or truncated. *)
   let step_chunked :
@@ -233,7 +279,7 @@ module Context = struct
         | Error (Msg msg) -> invalid_chunked_body msg
         | Error Partial -> invalid_chunked_body "invalid chunk size"
         | Ok (0L, _) ->
-            let+ () = read_trailer t in
+            let+ () = read_trailers t in
             None
         | Ok (size, _) -> (
             let* init = read_chunk_data t ~f ~init (Int64.to_int size) in
@@ -259,29 +305,21 @@ module Context = struct
         loop init
 
   let with_body t ~init ~f =
-    assert (t.request_body = Unread);
-    match Http.Request.has_body t.request with
-    | `Unknown | `No ->
-        t.request_body <- Reading Lwt.return_unit;
-        Lwt.return init
-    | `Yes ->
-        let rt, ru = Lwt.wait () in
-        t.request_body <- Reading rt;
-        let encoding =
-          match Http.Header.get_transfer_encoding t.request.headers with
-          | Chunked -> Body.Encoding.Chunked
-          | Fixed i -> Fixed i
-          | Unknown -> assert false
-        in
-        let+ acc =
-          Lwt.catch
-            (fun () -> read_body t encoding ~init ~f)
-            (fun exn ->
-              Lwt.wakeup_later_exn ru exn;
-              Lwt.fail exn)
-        in
-        Lwt.wakeup_later ru ();
-        acc
+    match t.body_encoding with
+    | None -> Lwt.return init
+    | Some _ when t.body_claimed ->
+        Lwt.fail (Invalid_argument "The request body has already been read")
+    | Some encoding ->
+        t.body_claimed <- true;
+        Lwt.try_bind
+          (fun () -> read_body t encoding ~init ~f)
+          (fun acc ->
+            Lwt.wakeup_later t.body_read_u true;
+            Lwt.return acc)
+          (fun exn ->
+            (match exn with Failure _ -> t.client_failed <- true | _ -> ());
+            Lwt.wakeup_later t.body_read_u false;
+            Lwt.fail exn)
 
   let read_body t =
     let+ buf =
@@ -294,7 +332,31 @@ module Context = struct
 
   let discard_body t = with_body t ~init:() ~f:(fun _ () -> Lwt.return_unit)
 
-  let respond t (response : Http.Response.t) (body : Body.t) =
+  (* How much the server skips of a request body that the handler has not read,
+     as the other cohttp servers do. *)
+  let max_unread_body = 256 * 1024
+
+  exception Unread_body_too_large
+
+  let skip_body t =
+    Lwt.catch
+      (fun () ->
+        let+ (_ : int) =
+          with_body t ~init:max_unread_body
+            ~f:(fun { Body.Substring.len; _ } left ->
+              if len > left then Lwt.fail Unread_body_too_large
+              else Lwt.return (left - len))
+        in
+        ())
+      (function
+        (* [body_read] is false. *)
+        | (Failure _ | Unread_body_too_large) as exn ->
+            Log.info (fun m ->
+                m "Cannot skip the request body: %s" (Printexc.to_string exn));
+            Lwt.return_unit
+        | exn -> Lwt.fail exn)
+
+  let write_response t (response : Http.Response.t) (body : Body.t) =
     let headers =
       let encoding =
         match (Body.encoding body : Body.Encoding.t) with
@@ -303,16 +365,40 @@ module Context = struct
       in
       Http.Header.add_transfer_encoding response.headers encoding
     in
-    let* () =
-      let* () = Lwt_io.write t.oc (Http.Version.to_string response.version) in
-      let* () = Lwt_io.write_char t.oc ' ' in
-      let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
-      let* () = Lwt_io.write t.oc "\r\n" in
-      let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
-      Body.write body t.oc
-    in
-    Lwt.wakeup_later t.response_send response;
+    let* () = Lwt_io.write t.oc (Http.Version.to_string response.version) in
+    let* () = Lwt_io.write_char t.oc ' ' in
+    let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
+    let* () = Lwt_io.write t.oc "\r\n" in
+    let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
+    let* () = Body.write body t.oc in
     Lwt_io.flush t.oc
+
+  let respond t response body =
+    match t.response with
+    | Not_sent exn ->
+        (* A part of the first response may be written already. *)
+        Lwt.fail exn
+    | Answering ->
+        Lwt.fail (Invalid_argument "The request has already been answered")
+    | Unanswered ->
+        t.response <- Answering;
+        Lwt.try_bind
+          (fun () -> write_response t response body)
+          (fun () ->
+            Lwt.wakeup_later t.response_send (Some response);
+            Lwt.return_unit)
+          (fun exn ->
+            let exn =
+              match exn with
+              | Body.Stream_failure exn -> exn
+              | Unix.Unix_error _ | Lwt_io.Channel_closed _ ->
+                  t.client_failed <- true;
+                  exn
+              | exn -> exn
+            in
+            t.response <- Not_sent exn;
+            Lwt.wakeup_later t.response_send None;
+            Lwt.fail exn)
 end
 
 type on_exn = Hook | Callback of (exn -> unit)
@@ -342,38 +428,82 @@ let rec read_request ?(buffered = -1) ic =
   | `Ok req -> Lwt.return (`Ok req)
   | `Invalid msg -> Lwt.return (`Error msg)
 
-let handle_connection { callback; on_exn } (ic, oc) =
-  let on_exn =
-    match on_exn with
-    | Hook -> fun exn -> !Lwt.async_exception_hook exn
-    | Callback f -> f
+(* The failures of a handler. *)
+let handle_exn on_exn (context : Context.t) exn =
+  match on_exn with
+  | Hook when context.client_failed ->
+      (* A client must not stop the program, as the default hook does. *)
+      Log.info (fun m ->
+          m "Failure after a client error: %s" (Printexc.to_string exn))
+  | Hook -> !Lwt.async_exception_hook exn
+  | Callback f -> ( try f exn with exn -> !Lwt.async_exception_hook exn)
+
+(* The response of the handler, or [None] if there will be none. A handler can
+   answer after it has returned, unless the request body cannot be read: it has
+   probably given up. *)
+let wait_response (context : Context.t) handled =
+  let no_response =
+    let* gives_up =
+      handled >>= function
+      | `Failed -> Lwt.return_true
+      | `Returned -> context.body_read >|= not
+    in
+    match context.response with
+    | Unanswered when gives_up -> Lwt.return_none
+    | Unanswered | Answering | Not_sent _ -> context.response_sent
   in
-  let rec loop callback ic oc =
+  Lwt.choose [ context.response_sent; no_response ]
+
+(* Whether the end of the request body, which the next request follows, was
+   reached. The handler can read the body until it is done, even after the
+   response. *)
+let wait_body (context : Context.t) handled =
+  match context.body_encoding with
+  | None -> Lwt.return_true
+  | Some _ ->
+      let* () =
+        if context.body_claimed then Lwt.return_unit
+        else
+          let* (_ : [ `Failed | `Returned ]) = handled in
+          if context.body_claimed then Lwt.return_unit
+          else Context.skip_body context
+      in
+      context.body_read
+
+(* Whether the connection can go on after this request. *)
+let handle_request { callback; on_exn } (context : Context.t) =
+  (* Cancelling the connection does not cancel the handler. *)
+  let handled =
+    Lwt.no_cancel
+      (Lwt.catch
+         (fun () ->
+           let+ () = callback context in
+           `Returned)
+         (fun exn ->
+           handle_exn on_exn context exn;
+           Lwt.return `Failed))
+  in
+  wait_response context handled >>= function
+  | None -> Lwt.return_false
+  | Some response -> (
+      let+ body_read = wait_body context handled in
+      body_read
+      && Http.Request.is_keep_alive context.request
+      &&
+      match Http.Header.connection (Http.Response.headers response) with
+      | Some `Keep_alive -> true
+      | Some `Close | Some (`Unknown _) -> false
+      | None -> Http.Response.version response = `HTTP_1_1)
+
+let handle_connection t (input, oc) =
+  let rec loop ic =
     read_request ic >>= function
-    | `Error _ | `Eof -> Lwt.return_unit
-    | `Ok req ->
-        let context = Context.create req ic oc in
-        Lwt.dont_wait (fun () -> callback context) on_exn;
-        let body =
-          match context.request_body with
-          | Unread -> assert false (* TODO *)
-          | Reading body -> body
-        in
-        (* A request body that cannot be read leaves the connection at an
-           unknown position, so it is closed. *)
-        Lwt.try_bind
-          (fun () -> body)
-          (fun () ->
-            let* response = context.response_sent in
-            let keep_alive =
-              Http.Request.is_keep_alive req
-              &&
-              match Http.Header.connection (Http.Response.headers response) with
-              | Some `Keep_alive -> true
-              | Some `Close | Some (`Unknown _) -> false
-              | None -> Http.Response.version response = `HTTP_1_1
-            in
-            if keep_alive then loop callback ic oc else Lwt.return_unit)
-          (fun _ -> Lwt.return_unit)
+    | `Eof -> Lwt_io.close input
+    | `Error reason ->
+        Log.info (fun m -> m "Invalid request: %s" reason);
+        Lwt.return_unit
+    | `Ok request ->
+        let* continue = handle_request t (Context.create request ic oc) in
+        if continue then loop ic else Lwt.return_unit
   in
-  loop callback (Input_channel.create ic) oc
+  loop (Input_channel.create input)

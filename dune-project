@@ -155,6 +155,7 @@
    (>= 4.08))
   (http
    (= :version))
+  logs
   (lwt
    (>= 5.5.0))
   (conduit-lwt-unix :with-test)

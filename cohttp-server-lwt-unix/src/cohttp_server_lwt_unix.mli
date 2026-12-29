@@ -7,7 +7,11 @@
 
     - Vastly improved performance due to optimized buffer handling
     - No dependency on conduit
-    - No builtin logging
+    - No builtin logging, except for the errors of the connections, with the log
+      source [cohttp.server.lwt.unix]
+
+    On Unix, as [Cohttp_lwt_unix], this module ignores the signal [Sys.sigpipe],
+    which ends the program by default when a client leaves during a response.
 
     An example server:
 
@@ -17,8 +21,8 @@
     let server_callback ctx =
       Lwt.join
         [
-          Cohttp_server_lwt_unix.ontext.discard_body ctx;
-          Cohttp_server_lwt_unix.ontext.respond ctx (Http.Response.make ())
+          Cohttp_server_lwt_unix.Context.discard_body ctx;
+          Cohttp_server_lwt_unix.Context.respond ctx (Http.Response.make ())
             (Cohttp_server_lwt_unix.Body.string "hello world");
         ]
 
@@ -75,14 +79,23 @@ module Context : sig
   val read_body : t -> string Lwt.t
   (** [read_body t] read the request body as a string. Of the transfer codings,
       only [chunked] is removed: see {!Http.Transfer} for requests that use
-      others, such as [gzip]. *)
+      others, such as [gzip].
+
+      It fails with [Failure] if the body is invalid or cut short. The body can
+      be read or discarded only once, before or after the response: it fails
+      with [Invalid_argument] the second time. *)
 
   val discard_body : t -> unit Lwt.t
-  (** [discard_body t] discard the request body *)
+  (** [discard_body t] discard the request body. It fails as {!read_body} does.
+  *)
 
   val respond : t -> Http.Response.t -> Body.t -> unit Lwt.t
   (** [respond t response body] respond to the request with [response] and
-      [body] *)
+      [body]. It is resolved when the response is flushed.
+
+      It fails if the client is gone, or if the stream of [body] fails. A part
+      of the response may be sent already, so there can be no other response,
+      and the connection ends. A second call always fails. *)
 end
 
 type t
@@ -92,14 +105,28 @@ val create : ?on_exn:(exn -> unit) -> (Context.t -> unit Lwt.t) -> t
 (** [create ?on_exn f] creates an HTTP server that will handle every incoming
     request with [f] concurrently.
 
-    [on_exn] will be called on exceptions not caught in [f] or raised by the
-    server itself. If [on_exn] isn't provided [Lwt.async_exception_hook] will be
-    used. *)
+    [on_exn] will be called on exceptions not caught in [f]. If [on_exn] isn't
+    provided [Lwt.async_exception_hook] will be used, unless the client is gone
+    or its request body is invalid: [f] often fails because of this, and the
+    default hook ends the program. A client that is gone is known by the Unix
+    errors of the channels: with channels that raise others, as with TLS, give
+    [on_exn].
+
+    If [f] does not read the request body, the server skips it once [f] is done,
+    and the connection ends if it is larger than 256 KiB. Before a large
+    response, [f] should read or discard the body, or do it at the same time as
+    in the example above: some clients read the response only once they have
+    sent the whole body.
+
+    The connection also ends if [f] fails without a response. If [f] returns
+    without a response, the connection waits for {!Context.respond}, which can
+    be called later, unless the request body cannot be read. The caller of
+    {!Context.respond} then handles its failures. *)
 
 val handle_connection :
   t -> Lwt_io.input_channel * Lwt_io.output_channel -> unit Lwt.t
 (** [handle_connection t (i, o)] will handle all HTTP requests incoming from [i]
-    and write them to [o].
+    and write them to [o]. The caller has to close [i] and [o].
 
     This function should be used with
     [Lwt_io.establish_server_with_client_address] to setup a running HTTP

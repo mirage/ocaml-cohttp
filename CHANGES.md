@@ -1,3 +1,25 @@
+## dev
+
+- cohttp-server-lwt-unix: a handler that did not read the request body at once
+  stopped the program, even for a `GET`. The server now skips an unread body, up
+  to 256 KiB. (#1247 @balat)
+
+- cohttp-server-lwt-unix: a client could stop the program with an invalid request
+  body, or by leaving during a response. The server now ignores `SIGPIPE`, and
+  logs these failures instead of calling `Lwt.async_exception_hook`. An `on_exn`
+  function still gets them. New dependency on `logs`. (#1247 @balat)
+
+- cohttp-server-lwt-unix: the connection stayed open when the handler failed
+  without a response. It is now closed. (#1247 @balat)
+
+- cohttp-server-lwt-unix: the end of a response could be lost with
+  `Connection: close`, and a request whose body was cut short could not be
+  answered. The socket now stays open until the response is sent.
+  (#1247 @balat)
+
+- cohttp-server-lwt-unix: the trailers of a request body had no size limit. It is
+  now 16 KiB, as in the other servers. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
