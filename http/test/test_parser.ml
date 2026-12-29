@@ -198,6 +198,32 @@ let parse_proxy_get () =
   in
   assert_req_success ~here:[ [%here] ] ~expected_req ~expected_consumed:104 buf
 
+(* RFC 9112, section 2.2. *)
+let empty_lines_before_request () =
+  let parse buf =
+    match Parser.parse_request buf with
+    | Ok (request, consumed) ->
+        Printf.sprintf "%s %d"
+          (Http.Method.to_string (Http.Request.meth request))
+          consumed
+    | Error Parser.Partial -> "Partial"
+    | Error (Parser.Msg msg) -> msg
+  in
+  List.iter
+    ~f:(fun (buf, expect) ->
+      [%test_result: string] ~message:(String.escaped buf) ~expect (parse buf))
+    [
+      ("\r\nGET / HTTP/1.1\r\n\r\n", "GET 20");
+      ("\r\n\r\nPOST / HTTP/1.1\r\n\r\n", "POST 23");
+      ("\r\n\r\n", "Partial");
+      ("\r", "Partial");
+      ("\r\n\r", "Partial");
+      ("\r\nGET", "Partial");
+      ("\rGET / HTTP/1.1\r\n\r\n", "Could not match: \"\\r\\n\"");
+      ("\nGET / HTTP/1.1\r\n\r\n", "Invalid character in request line");
+      (" \r\nGET / HTTP/1.1\r\n\r\n", "Invalid method");
+    ]
+
 let reject_malformed_lines () =
   let parse buf =
     match Parser.parse_request buf with
@@ -360,6 +386,8 @@ let () =
           test_case "parse result notified offset of start of optional body"
             `Quick parse_result_notifies_start_of_body;
           test_case "parse a proxy GET request" `Quick parse_proxy_get;
+          test_case "empty lines before a request" `Quick
+            empty_lines_before_request;
           test_case "reject control characters and malformed lines" `Quick
             reject_malformed_lines;
           test_case "request framing" `Quick request_framing;

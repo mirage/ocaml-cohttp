@@ -1,3 +1,10 @@
+## dev
+
+- http: `Http.Private.Parser.parse_request` skips empty lines before a request
+  line (RFC 9112, section 2.2), which some clients send after a request body.
+  The servers of 7.0.0 rejected such a request, and those of 6.x gave the
+  handler a method that starts with CRLF. (#1242 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
