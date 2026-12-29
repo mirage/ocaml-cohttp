@@ -1,3 +1,10 @@
+## dev
+
+- http: reject an HTTP/1.0 request with a `Transfer-Encoding`, which is not
+  defined in this version (RFC 9112, section 6.1). With `keep-alive`, the next
+  request was served, while an older proxy may see a different end of the body.
+  (#1248 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
