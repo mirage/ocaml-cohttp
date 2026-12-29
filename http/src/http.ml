@@ -1203,7 +1203,14 @@ module Parser = struct
         if Header.mem headers "content-range" then
           raise_notrace (Msg "Content-Range without request body framing")
 
+  (* Empty lines before a request line are ignored (RFC 9112, section 2.2). *)
+  let rec skip_empty_lines source =
+    if (not (Source.is_empty source)) && Source.get_unsafe source 0 = '\r' then (
+      eol source;
+      skip_empty_lines source)
+
   let[@warning "-3"] request source =
+    skip_empty_lines source;
     let meth = meth source in
     let path = token source in
     let version = version source in

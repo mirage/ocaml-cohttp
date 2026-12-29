@@ -509,7 +509,11 @@ module Private : sig
 
     val parse_request :
       ?pos:int -> ?len:int -> string -> (Request.t * int, error) result
-    (** Returns [Error (Msg _)] for conflicting framing, repeated or invalid
+    (** Empty lines (CRLF) before the request line are skipped, and counted in
+        the returned offset. With only empty lines, the result is
+        [Error Partial].
+
+        Returns [Error (Msg _)] for conflicting framing, repeated or invalid
         Content-Length, a transfer coding list that does not end in chunked, or
         Content-Range without explicit framing. *)
 

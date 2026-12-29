@@ -565,6 +565,41 @@ let trailer_limit () =
     (Failure "Malformed chunked body: trailers too large") (fun () ->
       ignore (read 1700))
 
+(* RFC 9112, section 2.2: some clients send a CRLF after a body. *)
+let empty_line_after_body () =
+  let module String_io = Cohttp.Private.String_io in
+  let module Request = Cohttp.Request.Private.Make (String_io.M) in
+  let ic =
+    String_io.open_in
+      "POST /a HTTP/1.1\r\n\
+       content-length: 1\r\n\
+       \r\n\
+       x\r\n\
+       GET /b HTTP/1.1\r\n\
+       \r\n\
+       \r\n"
+  in
+  let read () =
+    match Request.read ic with
+    | `Ok req ->
+        let reader = Request.make_body_reader req ic in
+        let rec body acc =
+          match Request.read_body_chunk reader with
+          | Transfer.Done -> acc
+          | Chunk c -> body (acc ^ c)
+          | Final_chunk c -> acc ^ c
+        in
+        let body = if Http.Request.has_body req = `Yes then body "" else "" in
+        Http.Request.resource req ^ " " ^ body
+    | `Eof -> "end"
+    | `Invalid reason -> reason
+  in
+  let first = read () in
+  let second = read () in
+  let third = read () in
+  Alcotest.(check (list string))
+    "requests" [ "/a x"; "/b "; "end" ] [ first; second; third ]
+
 let expect_continue () =
   let check version length expect expected =
     let headers =
@@ -661,5 +696,6 @@ let () =
           ("chunked", `Quick, chunked_body_valid);
           ("malformed chunked", `Quick, chunked_body_malformed);
           ("trailer limit", `Quick, trailer_limit);
+          ("empty line after a body", `Quick, empty_line_after_body);
         ] );
     ]
