@@ -8,6 +8,11 @@
   `Connection: close`, or a 101, including `Expert` responses. It used to look
   only at the request. (#1244 @balat)
 
+- cohttp-lwt: after an `Expert` response, the server closes the connection if
+  the request or the response asks for it (`Connection: close`, or HTTP/1.0
+  without `keep-alive`), or if the response is a 101. It used to read the next
+  request. (#1244 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

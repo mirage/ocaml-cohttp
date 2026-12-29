@@ -120,6 +120,64 @@ let unread_body () =
       Lwt.wakeup_later stopper ();
       server)
 
+(* After an [`Expert] response, the next request is served only if the request
+   and the response keep the connection alive. *)
+let expert_connection_close () =
+  let socket = Lwt_unix.(socket PF_INET SOCK_STREAM 0) in
+  Lwt_unix.bind socket Unix.(ADDR_INET (inet_addr_loopback, 0)) >>= fun () ->
+  Lwt_unix.listen socket 8;
+  let address = Lwt_unix.getsockname socket in
+  let paths = ref [] and conn_closed = ref 0 in
+  let callback _ req _ =
+    let path = Http.Request.resource req in
+    paths := path :: !paths;
+    let status, connection =
+      match path with
+      | "/close" -> (`OK, "close")
+      | "/upgrade" -> (`Switching_protocols, "upgrade")
+      | _ -> (`OK, "keep-alive")
+    in
+    let headers =
+      Http.Header.of_list
+        [ ("content-length", "0"); ("connection", connection) ]
+    in
+    Lwt.return
+      (Http.Response.make ~status ~headers (), fun _ oc -> Lwt_io.flush oc)
+  in
+  let stop, stopper = Lwt.wait () in
+  let server =
+    Server.create ~stop
+      ~mode:(`TCP (`Socket socket))
+      (Server.make_expert ~conn_closed:(fun _ -> incr conn_closed) ~callback ())
+  in
+  let check first expected =
+    paths := [];
+    conn_closed := 0;
+    let last = "GET /last HTTP/1.1\r\nConnection: close\r\n\r\n" in
+    Lwt_unix.with_timeout 5. (fun () ->
+        Lwt_io.with_connection address (fun (ic, oc) ->
+            Lwt_io.write oc (first ^ last) >>= fun () ->
+            Lwt_io.flush oc >>= fun () -> Lwt_io.read ic))
+    >|= fun _ ->
+    assert_equal ~msg:first ~printer:(String.concat " ") expected
+      (List.rev !paths);
+    assert_equal ~msg:"conn_closed" ~printer:string_of_int 1 !conn_closed
+  in
+  Lwt.finalize
+    (fun () ->
+      check "GET /a HTTP/1.1\r\n\r\n" [ "/a"; "/last" ] >>= fun () ->
+      check "GET /a HTTP/1.0\r\nConnection: keep-alive\r\n\r\n"
+        [ "/a"; "/last" ]
+      >>= fun () ->
+      check "GET /a HTTP/1.1\r\nConnection: close\r\n\r\n" [ "/a" ]
+      >>= fun () ->
+      check "GET /a HTTP/1.0\r\n\r\n" [ "/a" ] >>= fun () ->
+      check "GET /close HTTP/1.1\r\n\r\n" [ "/close" ] >>= fun () ->
+      check "GET /upgrade HTTP/1.1\r\n\r\n" [ "/upgrade" ])
+    (fun () ->
+      Lwt.wakeup_later stopper ();
+      server)
+
 let ts =
   Cohttp_lwt_unix_test.test_server_s server (fun uri ->
       let ctx = Lazy.force Cohttp_lwt_unix.Net.default_ctx in
@@ -213,6 +271,7 @@ let ts =
         ("no leaks on requests", check_logs test_no_leak);
         ("expert response", check_logs expert_pipelined);
         ("unread request body", check_logs unread_body);
+        ("expert connection close", check_logs expert_connection_close);
       ])
 
 let _ = ts |> run_async_tests |> Lwt_main.run
