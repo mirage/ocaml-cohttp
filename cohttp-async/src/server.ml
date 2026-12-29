@@ -39,13 +39,12 @@ let read_body ~failed req rd =
       let read_chunk reader =
         try_with (fun () -> Io.Request.read_body_chunk reader) >>= function
         | Ok chunk -> return chunk
-        | Error exn -> (
-            match Monitor.extract_exn exn with
-            | Failure reason ->
-                Log.info (fun m -> m "Invalid request body: %s" reason);
-                Ivar.fill_if_empty failed ();
-                Deferred.never ()
-            | _ -> raise exn)
+        | Error exn ->
+            Log.info (fun m ->
+                m "Invalid request body: %s"
+                  (Exn.to_string (Monitor.extract_exn exn)));
+            Ivar.fill_if_empty failed ();
+            Deferred.never ()
       in
       let pipe, finished =
         Body.Private.pipe_of_body_with_finished
