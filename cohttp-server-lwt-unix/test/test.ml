@@ -381,6 +381,26 @@ let test_handlers () =
       (get "/timeout", "", closed, []);
     ]
 
+(* The connection ends once the response is written, even to a slow client: the
+   caller then closes the socket. *)
+let test_slow_client () =
+  let request = "GET /close HTTP/1.1\r\n\r\n" in
+  let ic = Lwt_io.of_bytes ~mode:Lwt_io.input (Lwt_bytes.of_string request) in
+  let writable, set_writable = Lwt.wait () in
+  let oc =
+    Lwt_io.make ~mode:Lwt_io.output (fun _ _ len ->
+        let+ () = writable in
+        len)
+  in
+  let server = Cohttp_server_lwt_unix.create handler in
+  let connection = Cohttp_server_lwt_unix.handle_connection server (ic, oc) in
+  let* () = Lwt.pause () in
+  let* () = Lwt.pause () in
+  let waits = Lwt.is_sleeping connection in
+  Lwt.wakeup_later set_writable ();
+  let+ () = connection in
+  assert waits
+
 let raw_tests () =
   let* server = raw_server () in
   let* () = test_fixed_body () in
@@ -397,4 +417,5 @@ let () =
      let* server = server () in
      let* () = client server in
      let* () = raw_tests () in
-     test_handlers ())
+     let* () = test_handlers () in
+     test_slow_client ())

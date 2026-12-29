@@ -179,7 +179,7 @@ module Context = struct
     body_read : bool Lwt.t;
     body_read_u : bool Lwt.u;
     mutable response : response;
-    (* The response, or [None] if it could not be sent. *)
+    (* The response, once it is flushed, or [None] if it could not be sent. *)
     response_sent : Http.Response.t option Lwt.t;
     response_send : Http.Response.t option Lwt.u;
   }
@@ -351,7 +351,8 @@ module Context = struct
     let* () = Lwt_io.write t.oc (Http.Status.to_string response.status) in
     let* () = Lwt_io.write t.oc "\r\n" in
     let* () = Lwt_io.write t.oc (Http.Header.to_string headers) in
-    Body.write body t.oc
+    let* () = Body.write body t.oc in
+    Lwt_io.flush t.oc
 
   let respond t response body =
     match t.response with
@@ -366,7 +367,7 @@ module Context = struct
           (fun () -> write_response t response body)
           (fun () ->
             Lwt.wakeup_later t.response_send (Some response);
-            Lwt_io.flush t.oc)
+            Lwt.return_unit)
           (fun exn ->
             t.response <- Not_sent exn;
             Lwt.wakeup_later t.response_send None;

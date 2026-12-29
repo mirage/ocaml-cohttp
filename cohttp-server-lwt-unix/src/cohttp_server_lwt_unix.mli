@@ -87,7 +87,7 @@ module Context : sig
 
   val respond : t -> Http.Response.t -> Body.t -> unit Lwt.t
   (** [respond t response body] respond to the request with [response] and
-      [body].
+      [body]. It is resolved when the response is flushed.
 
       It fails if the client is gone, or if the stream of [body] fails. A part
       of the response may be sent already, so there can be no other response,

@@ -13,6 +13,9 @@
   A second call to `Context.respond` fails. If the request body is invalid, the
   handler can still answer before the connection ends. (#1247 @balat)
 
+- cohttp-server-lwt-unix: with a slow client, the end of a response with
+  `Connection: close` could be lost. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
