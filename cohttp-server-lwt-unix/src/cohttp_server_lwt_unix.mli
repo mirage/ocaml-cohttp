@@ -7,7 +7,8 @@
 
     - Vastly improved performance due to optimized buffer handling
     - No dependency on conduit
-    - No builtin logging
+    - No builtin logging, except for the errors of the connections, with the log
+      source [cohttp.server.lwt.unix]
 
     On Unix, as [Cohttp_lwt_unix], this module ignores the signal [Sys.sigpipe],
     which ends the program by default when a client leaves during a response.

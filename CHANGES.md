@@ -31,6 +31,9 @@
   default. The hook is no longer called in these cases. An `on_exn` function
   still gets these exceptions. (#1247 @balat)
 
+- cohttp-server-lwt-unix: log the errors of the connections, with the source
+  `cohttp.server.lwt.unix`. New dependency on `logs`. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements

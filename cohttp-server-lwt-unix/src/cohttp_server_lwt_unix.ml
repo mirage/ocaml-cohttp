@@ -17,6 +17,11 @@
 open Lwt.Syntax
 open Lwt.Infix
 
+let src =
+  Logs.Src.create "cohttp.server.lwt.unix" ~doc:"Cohttp lightweight Lwt server"
+
+module Log = (val Logs.src_log src : Logs.LOG)
+
 (* As in Cohttp_lwt_unix: by default, writing to a client that is gone ends the
    program. *)
 let () = if Sys.os_type <> "Win32" then Sys.(set_signal sigpipe Signal_ignore)
@@ -136,7 +141,10 @@ module Input_channel = struct
                       da.da_ptr <- da.da_ptr + read_len;
                       Lwt.return (`Ok read_len)))
               (function
-                | Unix.Unix_error _ | Lwt_io.Channel_closed _ -> Lwt.return `Eof
+                | (Unix.Unix_error _ | Lwt_io.Channel_closed _) as exn ->
+                    Log.info (fun m ->
+                        m "Cannot read the input: %s" (Printexc.to_string exn));
+                    Lwt.return `Eof
                 | exn -> raise exn)
             >>= function
             (* [ic] stays open: closing it would close the socket, while the
@@ -342,7 +350,10 @@ module Context = struct
         ())
       (function
         (* [body_read] is false. *)
-        | Failure _ | Unread_body_too_large -> Lwt.return_unit
+        | (Failure _ | Unread_body_too_large) as exn ->
+            Log.info (fun m ->
+                m "Cannot skip the request body: %s" (Printexc.to_string exn));
+            Lwt.return_unit
         | exn -> Lwt.fail exn)
 
   let write_response t (response : Http.Response.t) (body : Body.t) =
@@ -422,7 +433,8 @@ let handle_exn on_exn (context : Context.t) exn =
   match on_exn with
   | Hook when context.client_failed ->
       (* A client must not stop the program, as the default hook does. *)
-      ()
+      Log.info (fun m ->
+          m "Failure after a client error: %s" (Printexc.to_string exn))
   | Hook -> !Lwt.async_exception_hook exn
   | Callback f -> ( try f exn with exn -> !Lwt.async_exception_hook exn)
 
@@ -487,7 +499,9 @@ let handle_connection t (input, oc) =
   let rec loop ic =
     read_request ic >>= function
     | `Eof -> Lwt_io.close input
-    | `Error _ -> Lwt.return_unit
+    | `Error reason ->
+        Log.info (fun m -> m "Invalid request: %s" reason);
+        Lwt.return_unit
     | `Ok request ->
         let* continue = handle_request t (Context.create request ic oc) in
         if continue then loop ic else Lwt.return_unit

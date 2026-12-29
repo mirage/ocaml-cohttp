@@ -104,7 +104,7 @@
           cohttp-server-lwt-unix = pkg {
             pname = "cohttp-server-lwt-unix";
             checkInputs = [ lwt conduit-lwt-unix cohttp-lwt cohttp-lwt-unix ];
-            propagatedBuildInputs = [ http lwt ];
+            propagatedBuildInputs = [ http logs lwt ];
           };
           cohttp-eio = pkg {
             pname = "cohttp-eio";

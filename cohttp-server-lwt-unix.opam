@@ -24,6 +24,7 @@ depends: [
   "dune" {>= "3.23"}
   "ocaml" {>= "4.08"}
   "http" {= version}
+  "logs"
   "lwt" {>= "5.5.0"}
   "conduit-lwt-unix" {with-test}
   "cohttp-lwt-unix" {with-test & = version}
