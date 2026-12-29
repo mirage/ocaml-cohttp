@@ -200,6 +200,105 @@ let test_invalid_chunked_body () =
       "0\r\n" ^ large_trailers ^ "\r\n";
     ]
 
+(* The path of a request says what its handler does. *)
+let handler ctx =
+  let module Context = Cohttp_server_lwt_unix.Context in
+  let module Body = Cohttp_server_lwt_unix.Body in
+  let path = Http.Request.resource (Context.request ctx) in
+  let respond ?headers body =
+    Context.respond ctx (Http.Response.make ?headers ()) body
+  in
+  let respond_string ?headers s =
+    respond ?headers (Body.string (path ^ ":" ^ s))
+  in
+  let read_and_respond () =
+    let* body = Context.read_body ctx in
+    respond_string body
+  in
+  match path with
+  | "/unread" -> respond_string ""
+  | "/late" ->
+      let* () = Lwt.pause () in
+      read_and_respond ()
+  | "/after" ->
+      let* () = respond_string "" in
+      let* () = Lwt.pause () in
+      Context.discard_body ctx
+  | "/close" ->
+      respond_string ""
+        ~headers:(Http.Header.of_list [ ("connection", "close") ])
+  | _ -> read_and_respond ()
+
+(* The result of [f], and the exceptions that go to
+   [Lwt.async_exception_hook]. *)
+let with_hook f =
+  let hook = !Lwt.async_exception_hook in
+  let errors = ref [] in
+  (Lwt.async_exception_hook := fun exn -> errors := exn :: !errors);
+  let+ result =
+    Lwt.finalize f (fun () ->
+        Lwt.async_exception_hook := hook;
+        Lwt.return_unit)
+  in
+  (result, !errors)
+
+(* What [handler] answers to [input]. *)
+let converse input =
+  let ic = Lwt_io.of_bytes ~mode:Lwt_io.input (Lwt_bytes.of_string input) in
+  let output = Buffer.create 100 in
+  let oc =
+    Lwt_io.make ~mode:Lwt_io.output (fun bytes pos len ->
+        Buffer.add_string output
+          (Lwt_bytes.to_string (Lwt_bytes.proxy bytes pos len));
+        Lwt.return len)
+  in
+  let server = Cohttp_server_lwt_unix.create handler in
+  let+ () =
+    Lwt_unix.with_timeout 5. (fun () ->
+        Cohttp_server_lwt_unix.handle_connection server (ic, oc))
+  in
+  Buffer.contents output
+
+let test_handlers () =
+  let get path = Printf.sprintf "GET %s HTTP/1.1\r\n\r\n" path in
+  (* With an unread "a b", what follows is not a valid request. *)
+  let post ?(body = "a b") path =
+    Printf.sprintf "POST %s HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s" path
+      (String.length body) body
+  in
+  let invalid path = chunked_request ~path "zz\r\n" in
+  (* Each request is followed by one for /next, answered if the connection goes
+     on. *)
+  let check (request, answered, next, errors) =
+    let+ output, actual_errors =
+      with_hook (fun () -> converse (request ^ get "/next"))
+    in
+    if
+      not
+        (contains output answered
+        && contains output "/next:" = next
+        && actual_errors = errors)
+    then (
+      Printf.eprintf "request: %S\nresponse: %S\nerrors: %s\n%!"
+        (String.sub request 0 (min 100 (String.length request)))
+        output
+        (String.concat ", " (List.map Printexc.to_string actual_errors));
+      exit 1)
+  in
+  let goes_on = true and closed = false in
+  let body length = String.make length 'x' in
+  Lwt_list.iter_s check
+    [
+      (get "/unread", "/unread:", goes_on, []);
+      (post "/unread", "/unread:", goes_on, []);
+      (post "/unread" ~body:(body 0x40000), "/unread:", goes_on, []);
+      (post "/unread" ~body:(body 0x40001), "/unread:", closed, []);
+      (invalid "/unread", "/unread:", closed, []);
+      (post "/late", "/late:a b", goes_on, []);
+      (post "/after", "/after:", goes_on, []);
+      (post "/close", "/close:", closed, []);
+    ]
+
 let raw_tests () =
   let* server = raw_server () in
   let* () = test_fixed_body () in
@@ -214,4 +313,5 @@ let () =
     (let* () = header_larger_than_buffer () in
      let* server = server () in
      let* () = client server in
-     raw_tests ())
+     let* () = raw_tests () in
+     test_handlers ())

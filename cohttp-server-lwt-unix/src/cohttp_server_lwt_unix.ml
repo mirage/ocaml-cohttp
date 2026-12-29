@@ -166,13 +166,15 @@ module Input_channel = struct
 end
 
 module Context = struct
-  type request_body = Unread | Reading of unit Lwt.t
-
   type t = {
     request : Http.Request.t;
     ic : Input_channel.t;
     oc : Lwt_io.output_channel;
-    mutable request_body : request_body;
+    body_encoding : Body.Encoding.t option; (* [None] without a body. *)
+    mutable body_claimed : bool; (* The body is being read, or was read. *)
+    (* Whether the end of the body was reached, once this is known. *)
+    body_read : bool Lwt.t;
+    body_read_u : bool Lwt.u;
     response_sent : Http.Response.t Lwt.t;
     response_send : Http.Response.t Lwt.u;
   }
@@ -180,8 +182,25 @@ module Context = struct
   let request t = t.request
 
   let create request ic oc =
+    let body_encoding =
+      match Http.Header.get_transfer_encoding request.Http.Request.headers with
+      | Chunked -> Some Body.Encoding.Chunked
+      | Fixed 0L | Unknown -> None
+      | Fixed length -> Some (Fixed length)
+    in
+    let body_read, body_read_u = Lwt.wait () in
     let response_sent, response_send = Lwt.wait () in
-    { request; ic; oc; response_sent; response_send; request_body = Unread }
+    {
+      request;
+      ic;
+      oc;
+      body_encoding;
+      body_claimed = false;
+      body_read;
+      body_read_u;
+      response_sent;
+      response_send;
+    }
 
   let rec step_fixed t ~(f : Body.Substring.t -> _ -> _ Lwt.t) ~init ~left :
       (_ * int64) option Lwt.t =
@@ -265,29 +284,20 @@ module Context = struct
         loop init
 
   let with_body t ~init ~f =
-    assert (t.request_body = Unread);
-    match Http.Request.has_body t.request with
-    | `Unknown | `No ->
-        t.request_body <- Reading Lwt.return_unit;
-        Lwt.return init
-    | `Yes ->
-        let rt, ru = Lwt.wait () in
-        t.request_body <- Reading rt;
-        let encoding =
-          match Http.Header.get_transfer_encoding t.request.headers with
-          | Chunked -> Body.Encoding.Chunked
-          | Fixed i -> Fixed i
-          | Unknown -> assert false
-        in
-        let+ acc =
-          Lwt.catch
-            (fun () -> read_body t encoding ~init ~f)
-            (fun exn ->
-              Lwt.wakeup_later_exn ru exn;
-              Lwt.fail exn)
-        in
-        Lwt.wakeup_later ru ();
-        acc
+    match t.body_encoding with
+    | None -> Lwt.return init
+    | Some _ when t.body_claimed ->
+        Lwt.fail (Invalid_argument "The request body has already been read")
+    | Some encoding ->
+        t.body_claimed <- true;
+        Lwt.try_bind
+          (fun () -> read_body t encoding ~init ~f)
+          (fun acc ->
+            Lwt.wakeup_later t.body_read_u true;
+            Lwt.return acc)
+          (fun exn ->
+            Lwt.wakeup_later t.body_read_u false;
+            Lwt.fail exn)
 
   let read_body t =
     let+ buf =
@@ -299,6 +309,27 @@ module Context = struct
     Buffer.contents buf
 
   let discard_body t = with_body t ~init:() ~f:(fun _ () -> Lwt.return_unit)
+
+  (* How much the server skips of a request body that the handler has not read,
+     as the other cohttp servers do. *)
+  let max_unread_body = 256 * 1024
+
+  exception Unread_body_too_large
+
+  let skip_body t =
+    Lwt.catch
+      (fun () ->
+        let+ (_ : int) =
+          with_body t ~init:max_unread_body
+            ~f:(fun { Body.Substring.len; _ } left ->
+              if len > left then Lwt.fail Unread_body_too_large
+              else Lwt.return (left - len))
+        in
+        ())
+      (function
+        (* [body_read] is false. *)
+        | Failure _ | Unread_body_too_large -> Lwt.return_unit
+        | exn -> Lwt.fail exn)
 
   let respond t (response : Http.Response.t) (body : Body.t) =
     let headers =
@@ -348,38 +379,56 @@ let rec read_request ?(buffered = -1) ic =
   | `Ok req -> Lwt.return (`Ok req)
   | `Invalid msg -> Lwt.return (`Error msg)
 
-let handle_connection { callback; on_exn } (ic, oc) =
-  let on_exn =
-    match on_exn with
-    | Hook -> fun exn -> !Lwt.async_exception_hook exn
-    | Callback f -> f
+(* The failures of a handler. *)
+let handle_exn on_exn exn =
+  match on_exn with
+  | Hook -> !Lwt.async_exception_hook exn
+  | Callback f -> ( try f exn with exn -> !Lwt.async_exception_hook exn)
+
+(* Whether the end of the request body, which the next request follows, was
+   reached. The handler can read the body until it is done, even after the
+   response. *)
+let wait_body (context : Context.t) handled =
+  match context.body_encoding with
+  | None -> Lwt.return_true
+  | Some _ ->
+      let* () =
+        if context.body_claimed then Lwt.return_unit
+        else
+          let* () = handled in
+          if context.body_claimed then Lwt.return_unit
+          else Context.skip_body context
+      in
+      context.body_read
+
+(* Whether the connection can go on after this request. *)
+let handle_request { callback; on_exn } (context : Context.t) =
+  (* Cancelling the connection does not cancel the handler. *)
+  let handled =
+    Lwt.no_cancel
+      (Lwt.catch
+         (fun () -> callback context)
+         (fun exn ->
+           handle_exn on_exn exn;
+           Lwt.return_unit))
   in
-  let rec loop callback ic oc =
+  wait_body context handled >>= function
+  | false -> Lwt.return_false
+  | true -> (
+      let+ response = context.response_sent in
+      Http.Request.is_keep_alive context.request
+      &&
+      match Http.Header.connection (Http.Response.headers response) with
+      | Some `Keep_alive -> true
+      | Some `Close | Some (`Unknown _) -> false
+      | None -> Http.Response.version response = `HTTP_1_1)
+
+let handle_connection t (ic, oc) =
+  let rec loop ic =
     read_request ic >>= function
     | `Error _ | `Eof -> Lwt.return_unit
-    | `Ok req ->
-        let context = Context.create req ic oc in
-        Lwt.dont_wait (fun () -> callback context) on_exn;
-        let body =
-          match context.request_body with
-          | Unread -> assert false (* TODO *)
-          | Reading body -> body
-        in
-        (* A request body that cannot be read leaves the connection at an
-           unknown position, so it is closed. *)
-        Lwt.try_bind
-          (fun () -> body)
-          (fun () ->
-            let* response = context.response_sent in
-            let keep_alive =
-              Http.Request.is_keep_alive req
-              &&
-              match Http.Header.connection (Http.Response.headers response) with
-              | Some `Keep_alive -> true
-              | Some `Close | Some (`Unknown _) -> false
-              | None -> Http.Response.version response = `HTTP_1_1
-            in
-            if keep_alive then loop callback ic oc else Lwt.return_unit)
-          (fun _ -> Lwt.return_unit)
+    | `Ok request ->
+        let* continue = handle_request t (Context.create request ic oc) in
+        if continue then loop ic else Lwt.return_unit
   in
-  loop callback (Input_channel.create ic) oc
+  loop (Input_channel.create ic)

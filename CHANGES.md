@@ -3,6 +3,11 @@
 - cohttp-server-lwt-unix: the trailers of a request body are limited to 16 KiB,
   as in the other servers. (#1247 @balat)
 
+- cohttp-server-lwt-unix: a handler can answer without reading the request body,
+  or do something else before it reads it. This was an assertion failure, even
+  for a request without a body. An unread body is skipped, up to 256 KiB as in
+  the other servers. (#1247 @balat)
+
 ## v7.0.0 (2026-12-28)
 
 ### Build requirements
