@@ -40,7 +40,7 @@ You can find help from cohttp users and maintainers at the
 - [Dealing with timeouts](#dealing-with-timeouts)
 - [Managing sessions](#managing-sessions)
 - [Multipart form data](#multipart-form-data)
-- [Creating custom resolver: a Docker Socket Client example](#creating-custom-resolver--a-docker-socket-client-example)
+- [Creating custom resolver: a Docker Socket Client example](#creating-custom-resolver-a-docker-socket-client-example)
 - [Dealing with redirects](#dealing-with-redirects)
 - [Basic Server Tutorial](#basic-server-tutorial)
   * [Compile and execute with dune](#compile-and-execute-with-dune-1)
